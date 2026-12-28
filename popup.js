@@ -15,6 +15,8 @@
   let themeId = DEFAULT_THEME_ID;
   let persistTimer = null;
   let hasPendingPersist = false;
+  let lastSentSettingsJson = null;
+  let isLoaded = false;
 
   const toggleBtn = document.getElementById("toggle-btn");
   const slidersEl = document.getElementById("sliders");
@@ -57,6 +59,7 @@
     updateSliderFill(input, def, settings[def.key]);
 
     input.addEventListener("input", () => {
+      if (!isLoaded) return;
       const next = Number(input.value);
       val.textContent = def.format(next);
       updateSliderFill(input, def, next);
@@ -72,6 +75,9 @@
   }
 
   function safeStorageSet(payload) {
+    if (Object.prototype.hasOwnProperty.call(payload, STORAGE_KEY)) {
+      lastSentSettingsJson = JSON.stringify(payload[STORAGE_KEY]);
+    }
     try {
       chrome.storage.local.set(payload, () => {
         if (chrome.runtime?.lastError) {
@@ -118,6 +124,7 @@
   }
 
   function save(partial, immediatePersist = true) {
+    if (!isLoaded) return;
     settings = normalizeSettings({ ...settings, ...partial });
     render();
     if (immediatePersist) {
@@ -151,6 +158,7 @@
   });
 
   themeSelect.addEventListener("change", () => {
+    if (!isLoaded) return;
     themeId = saveThemeId(themeSelect.value);
     render();
   });
@@ -164,14 +172,22 @@
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;
+    let shouldRender = false;
     if (changes[STORAGE_KEY]) {
-      clearPersistTimer();
-      settings = normalizeSettings(changes[STORAGE_KEY].newValue);
+      const nextSettings = normalizeSettings(changes[STORAGE_KEY].newValue);
+      const nextJson = JSON.stringify(nextSettings);
+      if (nextJson === lastSentSettingsJson) {
+        lastSentSettingsJson = null;
+      } else if (!hasPendingPersist) {
+        settings = nextSettings;
+        shouldRender = true;
+      }
     }
     if (changes[THEME_STORAGE_KEY]) {
       themeId = getTheme(changes[THEME_STORAGE_KEY].newValue).id;
+      shouldRender = true;
     }
-    if (changes[STORAGE_KEY] || changes[THEME_STORAGE_KEY]) {
+    if (shouldRender) {
       render();
     }
   });
@@ -194,6 +210,7 @@
   ]).then(([loadedSettings, loadedThemeId]) => {
     settings = loadedSettings;
     themeId = loadedThemeId;
+    isLoaded = true;
     render();
   });
 })();

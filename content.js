@@ -24,8 +24,12 @@
   let observerTimer = null;
   let persistTimer = null;
   let hasPendingPersist = false;
+  let lastSentSettingsJson = null;
 
   function safeStorageSet(payload) {
+    if (Object.prototype.hasOwnProperty.call(payload, STORAGE_KEY)) {
+      lastSentSettingsJson = JSON.stringify(payload[STORAGE_KEY]);
+    }
     try {
       chrome.storage.local.set(payload, () => {
         if (chrome.runtime?.lastError) {
@@ -476,15 +480,23 @@
 
     chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName !== "local") return;
+      let shouldSync = false;
       if (changes[STORAGE_KEY]) {
-        clearPersistTimer();
-        currentSettings = normalizeSettings(changes[STORAGE_KEY].newValue);
-        applyToActiveVideo(false);
+        const nextSettings = normalizeSettings(changes[STORAGE_KEY].newValue);
+        const nextJson = JSON.stringify(nextSettings);
+        if (nextJson === lastSentSettingsJson) {
+          lastSentSettingsJson = null;
+        } else if (!hasPendingPersist) {
+          currentSettings = nextSettings;
+          applyToActiveVideo(false);
+          shouldSync = true;
+        }
       }
       if (changes[THEME_STORAGE_KEY]) {
         currentThemeId = getTheme(changes[THEME_STORAGE_KEY].newValue).id;
+        shouldSync = true;
       }
-      if (changes[STORAGE_KEY] || changes[THEME_STORAGE_KEY]) {
+      if (shouldSync) {
         syncUI();
       }
     });
