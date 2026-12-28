@@ -10,7 +10,7 @@ Windows / macOS / Linux の Chrome・Edge・Brave などの Chromium 系ブラ�
 - **クリーンな構成**：必要な権限は `storage` のみ（`tabCapture`・`offscreen`・仮想オーディオデバイス不要）
 - **YouTube 再生画面に一体化**：右下のコントロールバーからワンクリックで ON / OFF（フルスクリーン中・SPA 遷移にも追従）
 - **ノイズレスな切替**：Dry / Wet クロスフェードにより、ON / OFF 時のクリックノイズを抑えて聴き比べ可能
-- **ダーク UI テーマ**：黒背景 × 浅葱色（`#00c2a5`）× 濃いめマゼンタ（`#d4145a`）の配色。ツールバーポップアップともリアルタイム同期
+- **ダーク UI テーマ**：黒背景 × 2 色テーマ（`primary` / `accent`）切り替え対応。初期テーマは **`テーマ1`**（浅葱色 `#00c2a5` × 濃いめマゼンタ `#d4145a`）。ツールバーポップアップともリアルタイム同期
 
 ## 音響仕様（ライブ会場 / 体育館チューニング）
 
@@ -32,11 +32,45 @@ Windows / macOS / Linux の Chrome・Edge・Brave などの Chromium 系ブラ�
 | **低音** | `-2.0 dB 〜 +8.0 dB` | `+2.8 dB` | 低域シェルフ（`115 Hz`）の量 |
 | **音量** | `20% 〜 140%` | `95%` | LIVE ON 時のマスター出力音量 |
 
-## インストール / 更新方法（開発版）
+## リリース版の導入方法
+
+### 方法 A：ZIP から導入（おすすめ・Git 不要）
+1. GitHub リポジトリの **Releases** ページから最新版の ZIP ファイル（例: `live_audio_extention-vX.Y.Z.zip`）をダウンロードする
+2. 任意の固定フォルダに解凍する（例: `C:\extensions\live_audio_extention`）  
+   ※解凍したフォルダを削除・移動すると拡張機能が動かなくなるため、消さない場所に置いてください
+3. Chrome で `chrome://extensions/` を開く
+4. 右上の「デベロッパー モード」を ON にする
+5. 「パッケージ化されていない拡張機能を読み込む」をクリックし、`manifest.json` が入っているフォルダを選択する
+6. YouTube の動画ページを開いてリロードする
+
+### 方法 B：Git で `main` ブランチから導入
+```bash
+git clone -b main https://github.com/ssuzzukki/live_audio_extention.git
+```
+クローンしたフォルダを上記手順 3〜6 と同じ方法で Chrome に読み込みます。
+
+## アップデート方法
+
+### ZIP で導入した場合
+1. Releases ページから新しいバージョンの ZIP をダウンロードする
+2. **前回と同じフォルダに上書き解凍** する（フォルダ名や階層が変わらないよう注意）
+3. Chrome で `chrome://extensions/` を開き、この拡張機能の **更新ボタン（↻）** を押す
+4. 開いている YouTube タブをリロードする
+
+### Git で導入した場合
+```bash
+cd live_audio_extention
+git pull origin main
+```
+更新後、`chrome://extensions/` の **更新ボタン（↻）** を押し、YouTube タブをリロードします。
+
+> 同じフォルダを上書きして更新すれば、`chrome.storage.local` に保存した音響設定・テーマ設定はそのまま引き継がれます。
+
+## インストール / 更新方法（開発版・`dev`）
 
 1. Chrome で `chrome://extensions/` を開く
 2. 右上の「デベロッパー モード」を ON にする
-3. 「パッケージ化されていない拡張機能を読み込む」をクリックし、このリポジトリのフォルダを選択する
+3. 「パッケージ化されていない拡張機能を読み込む」をクリックし、`dev` ブランチのフォルダを選択する
 4. YouTube の動画ページを開いてリロードする
 
 コードを更新したあとは、`chrome://extensions/` でこの拡張機能の更新ボタン（↻）を押し、YouTube タブをリロードしてください。
@@ -45,14 +79,27 @@ Windows / macOS / Linux の Chrome・Edge・Brave などの Chromium 系ブラ�
 
 - **ON / OFF**：再生画面右下の **`LIVE`** ボタンをクリック、またはキーボードの **`Alt+L`**（入力欄にフォーカス中は無効）
 - **微調整**：**`LIVE`** 右横の **`^`** ボタン（`Esc` またはパネル外クリックで閉じる）、もしくはツールバーの拡張機能アイコンから操作
-- **リセット**：調整パネル / ポップアップ内の「リセット」ボタンで初期値に戻す
-- 設定と ON / OFF 状態は `chrome.storage.local` に自動保存され、開いている他の YouTube タブにも反映されます
+- **カラーテーマ切替**：調整パネル / ポップアップ左下の小さなプルダウンから選択（音質リセット時もテーマは維持されます）
+- **リセット**：調整パネル / ポップアップ内の「リセット」ボタンで音響設定を初期値に戻す
+- 設定・ON / OFF 状態・テーマは `chrome.storage.local` に自動保存され、開いている他の YouTube タブにも反映されます
+
+## カラーテーマの追加方法
+
+[themes.js](themes.js) の `THEMES` 配列に、`テーマ<一桁の番号>` の形式で 2 色（`primary` と `accent`）を追加するだけでプルダウンと CSS 変数へ自動反映されます。
+
+```js
+{ id: "theme2", label: "テーマ2", primary: "#3b82f6", accent: "#f59e0b" },
+```
+
+- `primary`：ON ボタン、ランプ、枠線、ON バッジ、スライダーつまみ（hover / light 色は自動生成）
+- `accent`：スライダー塗りつぶし部分、つまみホバー色
 
 ## ファイル構成
 
 ```text
 .
 ├── manifest.json     # Manifest V3 設定（権限: storage のみ）
+├── themes.js         # カラーテーマ定義・CSS 変数適用（2 色構成）
 ├── audio-engine.js   # Web Audio API ライブ会場 DSP エンジン
 ├── content.js        # YouTube プレイヤー UI 注入・SPA 遷移追従・同期
 ├── styles.css        # プレイヤー内ボタン・調整パネルのスタイル

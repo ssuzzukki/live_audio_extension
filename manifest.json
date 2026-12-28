@@ -11,7 +11,7 @@
   "content_scripts": [
     {
       "matches": ["https://www.youtube.com/*"],
-      "js": ["audio-engine.js", "content.js"],
+      "js": ["themes.js", "audio-engine.js", "content.js"],
       "css": ["styles.css"],
       "run_at": "document_idle"
     }

@@ -4,10 +4,13 @@
 
   const { DEFAULT_SETTINGS, STORAGE_KEY, normalizeSettings, VideoLiveProcessor } =
     window.LiveAudioEngine;
+  const { THEME_STORAGE_KEY, THEMES, DEFAULT_THEME_ID, getTheme, applyTheme, loadThemeId, saveThemeId } =
+    window.LiveAudioThemes;
 
   const processors = new WeakMap();
   const boundVideos = new WeakSet();
   let currentSettings = { ...DEFAULT_SETTINGS };
+  let currentThemeId = DEFAULT_THEME_ID;
   let activeVideo = null;
   let activeControlsWrap = null;
   let popoverOpen = false;
@@ -260,13 +263,26 @@
     const footer = document.createElement("div");
     footer.className = "yt-live-popover-footer";
 
-    const hint = document.createElement("span");
-    hint.className = "yt-live-hint";
-    hint.textContent = "Alt+L で ON/OFF";
+    const themeSelect = document.createElement("select");
+    themeSelect.className = "yt-live-theme-select";
+    themeSelect.title = "カラーテーマ切替";
+    themeSelect.setAttribute("aria-label", "カラーテーマ");
+    for (const theme of THEMES) {
+      const opt = document.createElement("option");
+      opt.value = theme.id;
+      opt.textContent = theme.label;
+      themeSelect.appendChild(opt);
+    }
+    themeSelect.value = currentThemeId;
+    themeSelect.addEventListener("change", () => {
+      currentThemeId = saveThemeId(themeSelect.value);
+      syncUI();
+    });
 
     const resetBtn = document.createElement("button");
     resetBtn.type = "button";
     resetBtn.className = "yt-live-reset-btn";
+    resetBtn.title = "音響設定をリセット (Alt+L で ON/OFF)";
     resetBtn.textContent = "リセット";
     resetBtn.addEventListener("click", () => {
       clearStatusNotice();
@@ -282,7 +298,7 @@
       );
     });
 
-    footer.appendChild(hint);
+    footer.appendChild(themeSelect);
     footer.appendChild(resetBtn);
     popover.appendChild(footer);
 
@@ -314,14 +330,21 @@
     const wrap = document.querySelector(".yt-live-control-wrap");
     if (wrap) {
       wrap.classList.toggle("is-active", enabled);
+      applyTheme(wrap, currentThemeId);
     }
 
     const popover = document.querySelector(".yt-live-popover");
     if (popover) {
       popover.classList.toggle("is-active", enabled);
+      applyTheme(popover, currentThemeId);
       const pill = popover.querySelector(".yt-live-status-pill");
       if (pill) {
         pill.textContent = enabled ? "ON" : "OFF";
+      }
+
+      const themeSelect = popover.querySelector(".yt-live-theme-select");
+      if (themeSelect && themeSelect.value !== currentThemeId) {
+        themeSelect.value = currentThemeId;
       }
 
       for (const def of SLIDERS) {
@@ -423,10 +446,17 @@
     });
 
     chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName !== "local" || !changes[STORAGE_KEY]) return;
-      currentSettings = normalizeSettings(changes[STORAGE_KEY].newValue);
-      applyToActiveVideo(false);
-      syncUI();
+      if (areaName !== "local") return;
+      if (changes[STORAGE_KEY]) {
+        currentSettings = normalizeSettings(changes[STORAGE_KEY].newValue);
+        applyToActiveVideo(false);
+      }
+      if (changes[THEME_STORAGE_KEY]) {
+        currentThemeId = getTheme(changes[THEME_STORAGE_KEY].newValue).id;
+      }
+      if (changes[STORAGE_KEY] || changes[THEME_STORAGE_KEY]) {
+        syncUI();
+      }
     });
 
     const observer = new MutationObserver(() => {
@@ -436,7 +466,10 @@
   }
 
   async function init() {
-    currentSettings = await loadSettings();
+    [currentSettings, currentThemeId] = await Promise.all([
+      loadSettings(),
+      loadThemeId(),
+    ]);
     bindGlobalListeners();
     ensureInjected();
   }

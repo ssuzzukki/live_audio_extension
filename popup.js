@@ -42,12 +42,24 @@
     };
   }
 
+  const { THEME_STORAGE_KEY, THEMES, DEFAULT_THEME_ID, getTheme, applyTheme, loadThemeId, saveThemeId } =
+    window.LiveAudioThemes;
+
   let settings = { ...DEFAULT_SETTINGS };
+  let themeId = DEFAULT_THEME_ID;
   let persistTimer = null;
 
   const toggleBtn = document.getElementById("toggle-btn");
   const slidersEl = document.getElementById("sliders");
+  const themeSelect = document.getElementById("theme-select");
   const resetBtn = document.getElementById("reset-btn");
+
+  for (const theme of THEMES) {
+    const opt = document.createElement("option");
+    opt.value = theme.id;
+    opt.textContent = theme.label;
+    themeSelect.appendChild(opt);
+  }
 
   const inputs = new Map();
   const valueEls = new Map();
@@ -100,6 +112,10 @@
   function render() {
     document.body.classList.toggle("is-active", settings.enabled);
     toggleBtn.textContent = settings.enabled ? "LIVE ON" : "LIVE OFF";
+    applyTheme(document.documentElement, themeId);
+    if (themeSelect.value !== themeId) {
+      themeSelect.value = themeId;
+    }
 
     for (const def of SLIDERS) {
       const input = inputs.get(def.key);
@@ -147,14 +163,34 @@
     });
   });
 
-  chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== "local" || !changes[STORAGE_KEY]) return;
-    settings = normalize(changes[STORAGE_KEY].newValue);
+  themeSelect.addEventListener("change", () => {
+    themeId = saveThemeId(themeSelect.value);
     render();
   });
 
-  chrome.storage.local.get(STORAGE_KEY, (data) => {
-    settings = normalize(data?.[STORAGE_KEY]);
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local") return;
+    if (changes[STORAGE_KEY]) {
+      settings = normalize(changes[STORAGE_KEY].newValue);
+    }
+    if (changes[THEME_STORAGE_KEY]) {
+      themeId = getTheme(changes[THEME_STORAGE_KEY].newValue).id;
+    }
+    if (changes[STORAGE_KEY] || changes[THEME_STORAGE_KEY]) {
+      render();
+    }
+  });
+
+  Promise.all([
+    new Promise((resolve) => {
+      chrome.storage.local.get(STORAGE_KEY, (data) => {
+        resolve(normalize(data?.[STORAGE_KEY]));
+      });
+    }),
+    loadThemeId(),
+  ]).then(([loadedSettings, loadedThemeId]) => {
+    settings = loadedSettings;
+    themeId = loadedThemeId;
     render();
   });
 })();
