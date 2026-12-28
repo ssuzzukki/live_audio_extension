@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Live Audio for YouTube</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        width: 276px;
+        margin: 0;
+        padding: 16px;
+        background: #14141b;
+        color: #f4f4f8;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", sans-serif;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 14px;
+      }
+
+      .title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 14px;
+        font-weight: 700;
+      }
+
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.35);
+        transition: background 0.2s ease, box-shadow 0.2s ease;
+      }
+
+      body.is-active .dot {
+        background: #ff4d6d;
+        box-shadow: 0 0 8px rgba(255, 77, 109, 0.85);
+      }
+
+      .subtitle {
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.55);
+      }
+
+      .toggle-btn {
+        width: 100%;
+        height: 38px;
+        margin-bottom: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.08);
+        color: #fff;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        cursor: pointer;
+        transition: all 0.18s ease;
+      }
+
+      .toggle-btn:hover {
+        background: rgba(255, 255, 255, 0.14);
+      }
+
+      body.is-active .toggle-btn {
+        background: linear-gradient(135deg, #ff3b5c, #e54086);
+        border-color: rgba(255, 130, 156, 0.65);
+        box-shadow: 0 6px 18px rgba(255, 59, 92, 0.32);
+      }
+
+      .sliders {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .row {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .meta {
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+        color: rgba(255, 255, 255, 0.88);
+      }
+
+      .value {
+        font-variant-numeric: tabular-nums;
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.6);
+      }
+
+      input[type="range"] {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.2);
+        outline: none;
+        cursor: pointer;
+      }
+
+      input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: #ff4d6d;
+        border: 2px solid #fff;
+        box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+      }
+
+      .footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 16px;
+        padding-top: 12px;
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+      }
+
+      .hint {
+        font-size: 10.5px;
+        color: rgba(255, 255, 255, 0.48);
+      }
+
+      .reset-btn {
+        padding: 4px 10px;
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.08);
+        color: rgba(255, 255, 255, 0.85);
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .reset-btn:hover {
+        background: rgba(255, 255, 255, 0.16);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <div class="title">
+        <span class="dot" aria-hidden="true"></span>
+        <span>ライブ会場</span>
+      </div>
+      <span class="subtitle">YouTube</span>
+    </div>
+
+    <button id="toggle-btn" class="toggle-btn" type="button">LIVE OFF</button>
+
+    <div id="sliders" class="sliders"></div>
+
+    <div class="footer">
+      <span class="hint">再生画面の LIVE / Alt+L でも切替可</span>
+      <button id="reset-btn" class="reset-btn" type="button">リセット</button>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

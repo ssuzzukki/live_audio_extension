@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Live Audio for YouTube",
+  "version": "0.1.0",
+  "description": "YouTube の再生画面に LIVE ボタンを追加し、音声をリアルタイムでライブ会場風の響きに変換します。",
+  "permissions": ["storage"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Live Audio for YouTube"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["audio-engine.js", "content.js"],
+      "css": ["styles.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}
