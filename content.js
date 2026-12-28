@@ -182,6 +182,11 @@
     return wrap;
   }
 
+  function updateSliderFill(input, def, value) {
+    const pct = ((value - def.min) / (def.max - def.min)) * 100;
+    input.style.setProperty("--fill", `${Math.min(100, Math.max(0, pct))}%`);
+  }
+
   function createPopoverUI() {
     const popover = document.createElement("div");
     popover.className = "yt-live-popover";
@@ -236,10 +241,12 @@
       input.step = String(def.step);
       input.value = String(currentSettings[def.key]);
       input.dataset.key = def.key;
+      updateSliderFill(input, def, currentSettings[def.key]);
 
       input.addEventListener("input", () => {
         const val = Number(input.value);
         valueEl.textContent = def.format(val);
+        updateSliderFill(input, def, val);
         saveSettings({ [def.key]: val });
       });
 
@@ -321,8 +328,11 @@
         const input = popover.querySelector(`input.yt-live-range[data-key="${def.key}"]`);
         const valueEl = popover.querySelector(`.yt-live-slider-value[data-key="${def.key}"]`);
         const val = currentSettings[def.key];
-        if (input && document.activeElement !== input && Number(input.value) !== val) {
-          input.value = String(val);
+        if (input) {
+          if (document.activeElement !== input && Number(input.value) !== val) {
+            input.value = String(val);
+          }
+          updateSliderFill(input, def, Number(input.value));
         }
         if (valueEl) {
           valueEl.textContent = def.format(val);

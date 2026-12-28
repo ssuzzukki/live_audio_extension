@@ -52,6 +52,11 @@
   const inputs = new Map();
   const valueEls = new Map();
 
+  function updateSliderFill(input, def, value) {
+    const pct = ((value - def.min) / (def.max - def.min)) * 100;
+    input.style.setProperty("--fill", `${Math.min(100, Math.max(0, pct))}%`);
+  }
+
   for (const def of SLIDERS) {
     const row = document.createElement("label");
     row.className = "row";
@@ -75,10 +80,12 @@
     input.max = String(def.max);
     input.step = String(def.step);
     input.value = String(settings[def.key]);
+    updateSliderFill(input, def, settings[def.key]);
 
     input.addEventListener("input", () => {
       const next = Number(input.value);
       val.textContent = def.format(next);
+      updateSliderFill(input, def, next);
       save({ [def.key]: next }, false);
     });
 
@@ -98,7 +105,10 @@
       const input = inputs.get(def.key);
       const valEl = valueEls.get(def.key);
       const v = settings[def.key];
-      if (input && document.activeElement !== input) input.value = String(v);
+      if (input) {
+        if (document.activeElement !== input) input.value = String(v);
+        updateSliderFill(input, def, Number(input.value));
+      }
       if (valEl) valEl.textContent = def.format(v);
     }
   }
