@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Live Audio for YouTube</title>
+    <title>Like-a-Live</title>
     <style>
       :root {
         color-scheme: dark;
@@ -11,6 +11,7 @@
         --live-primary-rgb: 0, 194, 165;
         --live-primary-hover: #10dbb9;
         --live-primary-light: #69f5de;
+        --live-primary-text: #ffffff;
         --live-accent: #d4145a;
         --live-accent-rgb: 212, 20, 90;
       }
@@ -83,11 +84,13 @@
       body.is-active .toggle-btn {
         background: var(--live-primary);
         border-color: var(--live-primary-light);
+        color: var(--live-primary-text);
         box-shadow: 0 6px 18px rgba(var(--live-primary-rgb), 0.36);
       }
 
       body.is-active .toggle-btn:hover {
         background: var(--live-primary-hover);
+        color: var(--live-primary-text);
       }
 
       .sliders {
@@ -223,6 +226,7 @@
       <button id="reset-btn" class="reset-btn" type="button">リセット</button>
     </div>
 
+    <script src="settings.js"></script>
     <script src="themes.js"></script>
     <script src="popup.js"></script>
   </body>

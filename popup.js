@@ -1,53 +1,20 @@
 (() => {
-  const STORAGE_KEY = "liveAudioSettings";
-  const DEFAULT_SETTINGS = Object.freeze({
-    enabled: false,
-    distance: 0.50,
-    reverb: 0.40,
-    width: 0.85,
-    bass: 0.48,
-    volume: 0.95,
-  });
-
-  const SLIDERS = [
-    { key: "distance", label: "距離", min: 0, max: 1, step: 0.01, format: (v) => `${Math.round(v * 100)}%` },
-    { key: "reverb", label: "残響", min: 0, max: 1, step: 0.01, format: (v) => `${Math.round(v * 100)}%` },
-    { key: "width", label: "広がり", min: 0, max: 1, step: 0.01, format: (v) => `${Math.round(v * 100)}%` },
-    {
-      key: "bass",
-      label: "低音",
-      min: 0,
-      max: 1,
-      step: 0.01,
-      format: (v) => {
-        const db = -2 + v * 10;
-        return `${db >= 0 ? "+" : ""}${db.toFixed(1)} dB`;
-      },
-    },
-    { key: "volume", label: "音量", min: 0.2, max: 1.4, step: 0.01, format: (v) => `${Math.round(v * 100)}%` },
-  ];
-
-  function normalize(raw = {}) {
-    const clamp = (value, min, max, fallback) => {
-      const n = Number(value);
-      return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
-    };
-    return {
-      enabled: Boolean(raw.enabled),
-      distance: clamp(raw.distance, 0, 1, DEFAULT_SETTINGS.distance),
-      reverb: clamp(raw.reverb, 0, 1, DEFAULT_SETTINGS.reverb),
-      width: clamp(raw.width, 0, 1, DEFAULT_SETTINGS.width),
-      bass: clamp(raw.bass, 0, 1, DEFAULT_SETTINGS.bass),
-      volume: clamp(raw.volume, 0.2, 1.4, DEFAULT_SETTINGS.volume),
-    };
-  }
-
-  const { THEME_STORAGE_KEY, THEMES, DEFAULT_THEME_ID, getTheme, applyTheme, loadThemeId, saveThemeId } =
-    window.LiveAudioThemes;
+  const { DEFAULT_SETTINGS, STORAGE_KEY, SLIDERS, normalizeSettings, updateSliderFill } =
+    window.LiveAudioSettings;
+  const {
+    THEME_STORAGE_KEY,
+    THEMES,
+    DEFAULT_THEME_ID,
+    getTheme,
+    applyTheme,
+    loadThemeId,
+    saveThemeId,
+  } = window.LiveAudioThemes;
 
   let settings = { ...DEFAULT_SETTINGS };
   let themeId = DEFAULT_THEME_ID;
   let persistTimer = null;
+  let hasPendingPersist = false;
 
   const toggleBtn = document.getElementById("toggle-btn");
   const slidersEl = document.getElementById("sliders");
@@ -63,11 +30,6 @@
 
   const inputs = new Map();
   const valueEls = new Map();
-
-  function updateSliderFill(input, def, value) {
-    const pct = ((value - def.min) / (def.max - def.min)) * 100;
-    input.style.setProperty("--fill", `${Math.min(100, Math.max(0, pct))}%`);
-  }
 
   for (const def of SLIDERS) {
     const row = document.createElement("label");
@@ -109,6 +71,32 @@
     valueEls.set(def.key, val);
   }
 
+  function safeStorageSet(payload) {
+    try {
+      chrome.storage.local.set(payload, () => {
+        if (chrome.runtime?.lastError) {
+          console.warn("[Like-a-Live] Storage save failed:", chrome.runtime.lastError.message);
+        }
+      });
+    } catch {
+      // Ignore context-invalidated errors.
+    }
+  }
+
+  function clearPersistTimer() {
+    if (persistTimer) {
+      window.clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    hasPendingPersist = false;
+  }
+
+  function flushPersist() {
+    if (!hasPendingPersist) return;
+    clearPersistTimer();
+    safeStorageSet({ [STORAGE_KEY]: settings });
+  }
+
   function render() {
     document.body.classList.toggle("is-active", settings.enabled);
     toggleBtn.textContent = settings.enabled ? "LIVE ON" : "LIVE OFF";
@@ -130,22 +118,21 @@
   }
 
   function save(partial, immediatePersist = true) {
-    settings = normalize({ ...settings, ...partial });
+    settings = normalizeSettings({ ...settings, ...partial });
     render();
     if (immediatePersist) {
-      if (persistTimer) {
-        window.clearTimeout(persistTimer);
-        persistTimer = null;
-      }
-      chrome.storage.local.set({ [STORAGE_KEY]: settings });
+      clearPersistTimer();
+      safeStorageSet({ [STORAGE_KEY]: settings });
       return;
     }
+    hasPendingPersist = true;
     if (persistTimer) {
       window.clearTimeout(persistTimer);
     }
     persistTimer = window.setTimeout(() => {
       persistTimer = null;
-      chrome.storage.local.set({ [STORAGE_KEY]: settings });
+      hasPendingPersist = false;
+      safeStorageSet({ [STORAGE_KEY]: settings });
     }, 80);
   }
 
@@ -168,10 +155,18 @@
     render();
   });
 
+  window.addEventListener("pagehide", flushPersist);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      flushPersist();
+    }
+  });
+
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;
     if (changes[STORAGE_KEY]) {
-      settings = normalize(changes[STORAGE_KEY].newValue);
+      clearPersistTimer();
+      settings = normalizeSettings(changes[STORAGE_KEY].newValue);
     }
     if (changes[THEME_STORAGE_KEY]) {
       themeId = getTheme(changes[THEME_STORAGE_KEY].newValue).id;
@@ -183,9 +178,17 @@
 
   Promise.all([
     new Promise((resolve) => {
-      chrome.storage.local.get(STORAGE_KEY, (data) => {
-        resolve(normalize(data?.[STORAGE_KEY]));
-      });
+      try {
+        chrome.storage.local.get(STORAGE_KEY, (data) => {
+          if (chrome.runtime?.lastError) {
+            resolve({ ...DEFAULT_SETTINGS });
+            return;
+          }
+          resolve(normalizeSettings(data?.[STORAGE_KEY]));
+        });
+      } catch {
+        resolve({ ...DEFAULT_SETTINGS });
+      }
     }),
     loadThemeId(),
   ]).then(([loadedSettings, loadedThemeId]) => {

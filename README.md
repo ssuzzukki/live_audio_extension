@@ -1,16 +1,16 @@
-# live_audio_extention
+# Like-a-Live
 
 YouTube の再生画面に **`LIVE` ON/OFF ボタン** を追加し、動画の音声をリアルタイムで「ライブ会場（体育館）」風の音響に変換する Chrome 拡張機能（Manifest V3）です。  
 Windows / macOS / Linux の Chrome・Edge・Brave などの Chromium 系ブラウザでそのまま動作します。
 
-> **現在の拡張機能表示名**: `Live Audio for YouTube`（仮称 / `v0.1.0`）
+> バージョン: `v1.0.0`
 
 ## 特徴
 
 - **クリーンな構成**：必要な権限は `storage` のみ（`tabCapture`・`offscreen`・仮想オーディオデバイス不要）
 - **YouTube 再生画面に一体化**：右下のコントロールバーからワンクリックで ON / OFF（フルスクリーン中・SPA 遷移にも追従）
 - **ノイズレスな切替**：Dry / Wet クロスフェードにより、ON / OFF 時のクリックノイズを抑えて聴き比べ可能
-- **ダーク UI テーマ**：黒背景 × 2 色テーマ（`primary` / `accent`）切り替え対応。初期テーマは **`テーマ1`**（浅葱色 `#00c2a5` × 濃いめマゼンタ `#d4145a`）。ツールバーポップアップともリアルタイム同期
+- **ダーク UI テーマ（全 6 種）**：黒背景 × 2 色テーマ（`primary` / `accent`）切り替え対応。明るいテーマではボタン文字色も自動でコントラスト最適化。ツールバーポップアップともリアルタイム同期
 
 ## 音響仕様（ライブ会場 / 体育館チューニング）
 
@@ -32,10 +32,21 @@ Windows / macOS / Linux の Chrome・Edge・Brave などの Chromium 系ブラ�
 | **低音** | `-2.0 dB 〜 +8.0 dB` | `+2.8 dB` | 低域シェルフ（`115 Hz`）の量 |
 | **音量** | `20% 〜 140%` | `95%` | LIVE ON 時のマスター出力音量 |
 
+## 登録済みカラーテーマ
+
+| テーマ | `primary` | `accent` |
+| :--- | :--- | :--- |
+| **テーマ1**（初期） | `#00c2a5`（浅葱色） | `#d4145a`（濃いめマゼンタ） |
+| **テーマ2** | `#eab308`（黄色） | `#f5f5f5`（白） |
+| **テーマ3** | `#f97316`（オレンジ） | `#facc15`（黄色） |
+| **テーマ4** | `#ec4899`（ピンク） | サテンゴールド グラデーション |
+| **テーマ5** | `#ef233c`（鮮やかな赤） | `#a82032`（落ち着いた赤） |
+| **テーマ6** | `#2563eb`（青） | `#facc15`（黄色） |
+
 ## リリース版の導入方法
 
 ### 方法 A：ZIP から導入（おすすめ・Git 不要）
-1. GitHub リポジトリの **Releases** ページから最新版の ZIP ファイル（例: `live_audio_extention-vX.Y.Z.zip`）をダウンロードする
+1. GitHub リポジトリの **Releases** ページから最新版の ZIP ファイル（例: `Like-a-Live-vX.Y.Z.zip`）をダウンロードする
 2. 任意の固定フォルダに解凍する（例: `C:\extensions\live_audio_extention`）  
    ※解凍したフォルダを削除・移動すると拡張機能が動かなくなるため、消さない場所に置いてください
 3. Chrome で `chrome://extensions/` を開く
@@ -77,7 +88,7 @@ git pull origin main
 
 ## 使い方
 
-- **ON / OFF**：再生画面右下の **`LIVE`** ボタンをクリック、またはキーボードの **`Alt+L`**（入力欄にフォーカス中は無効）
+- **ON / OFF**：再生画面右下の **`LIVE`** ボタンをクリック、またはキーボードの **`Alt+L`**（入力欄にフォーカス中・長押し時は無効）
 - **微調整**：**`LIVE`** 右横の **`^`** ボタン（`Esc` またはパネル外クリックで閉じる）、もしくはツールバーの拡張機能アイコンから操作
 - **カラーテーマ切替**：調整パネル / ポップアップ左下の小さなプルダウンから選択（音質リセット時もテーマは維持されます）
 - **リセット**：調整パネル / ポップアップ内の「リセット」ボタンで音響設定を初期値に戻す
@@ -88,18 +99,21 @@ git pull origin main
 [themes.js](themes.js) の `THEMES` 配列に、`テーマ<一桁の番号>` の形式で 2 色（`primary` と `accent`）を追加するだけでプルダウンと CSS 変数へ自動反映されます。
 
 ```js
-{ id: "theme2", label: "テーマ2", primary: "#3b82f6", accent: "#f59e0b" },
+{ id: "theme7", label: "テーマ7", primary: "#3b82f6", accent: "#f59e0b" },
 ```
 
-- `primary`：ON ボタン、ランプ、枠線、ON バッジ、スライダーつまみ（hover / light 色は自動生成）
+- `primary`：ON ボタン、ランプ、枠線、ON バッジ、スライダーつまみ（hover / light / text 色は自動生成）
 - `accent`：スライダー塗りつぶし部分、つまみホバー色
+- 任意のオプション：`primaryHover` / `primaryLight` / `primaryText` / `accentGradient`（スライダー塗りにグラデーションを使いたい場合）
 
 ## ファイル構成
 
 ```text
 .
+├── .gitattributes    # 改行コード設定（LF 統一）
 ├── manifest.json     # Manifest V3 設定（権限: storage のみ）
-├── themes.js         # カラーテーマ定義・CSS 変数適用（2 色構成）
+├── settings.js       # 共通設定・スライダー定義・正規化ユーティリティ
+├── themes.js         # カラーテーマ定義・CSS 変数適用（2 色構成＋グラデーション対応）
 ├── audio-engine.js   # Web Audio API ライブ会場 DSP エンジン
 ├── content.js        # YouTube プレイヤー UI 注入・SPA 遷移追従・同期
 ├── styles.css        # プレイヤー内ボタン・調整パネルのスタイル

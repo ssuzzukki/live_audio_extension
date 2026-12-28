@@ -4,6 +4,7 @@
   --live-primary-rgb: 0, 194, 165;
   --live-primary-hover: #10dbb9;
   --live-primary-light: #69f5de;
+  --live-primary-text: #ffffff;
   --live-accent: #d4145a;
   --live-accent-rgb: 212, 20, 90;
 
@@ -79,18 +80,19 @@
 .yt-live-control-wrap.is-active .yt-live-panel-btn {
   background: rgba(var(--live-primary-rgb), 0.92);
   border-color: var(--live-primary-light);
-  color: #fff;
+  color: var(--live-primary-text);
   box-shadow: 0 0 12px rgba(var(--live-primary-rgb), 0.45);
 }
 
 .yt-live-control-wrap.is-active .yt-live-toggle-btn:hover,
 .yt-live-control-wrap.is-active .yt-live-panel-btn:hover {
   background: var(--live-primary-hover);
+  color: var(--live-primary-text);
 }
 
 .yt-live-control-wrap.is-active .yt-live-dot {
-  background: #fff;
-  box-shadow: 0 0 6px #fff, 0 0 12px var(--live-primary-light);
+  background: var(--live-primary-text);
+  box-shadow: 0 0 6px var(--live-primary-text), 0 0 12px var(--live-primary-light);
 }
 
 .yt-live-popover.is-active .yt-live-dot {
@@ -104,6 +106,7 @@
   --live-primary-rgb: 0, 194, 165;
   --live-primary-hover: #10dbb9;
   --live-primary-light: #69f5de;
+  --live-primary-text: #ffffff;
   --live-accent: #d4145a;
   --live-accent-rgb: 212, 20, 90;
 

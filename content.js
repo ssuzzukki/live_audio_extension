@@ -2,67 +2,90 @@
   if (window.__liveAudioContentInitialized) return;
   window.__liveAudioContentInitialized = true;
 
-  const { DEFAULT_SETTINGS, STORAGE_KEY, normalizeSettings, VideoLiveProcessor } =
-    window.LiveAudioEngine;
-  const { THEME_STORAGE_KEY, THEMES, DEFAULT_THEME_ID, getTheme, applyTheme, loadThemeId, saveThemeId } =
-    window.LiveAudioThemes;
+  const { DEFAULT_SETTINGS, STORAGE_KEY, SLIDERS, normalizeSettings, updateSliderFill } =
+    window.LiveAudioSettings;
+  const { VideoLiveProcessor } = window.LiveAudioEngine;
+  const {
+    THEME_STORAGE_KEY,
+    THEMES,
+    DEFAULT_THEME_ID,
+    getTheme,
+    applyTheme,
+    loadThemeId,
+    saveThemeId,
+  } = window.LiveAudioThemes;
 
   const processors = new WeakMap();
   const boundVideos = new WeakSet();
   let currentSettings = { ...DEFAULT_SETTINGS };
   let currentThemeId = DEFAULT_THEME_ID;
   let activeVideo = null;
-  let activeControlsWrap = null;
   let popoverOpen = false;
   let observerTimer = null;
   let persistTimer = null;
+  let hasPendingPersist = false;
 
-  const SLIDERS = [
-    { key: "distance", label: "距離", min: 0, max: 1, step: 0.01, format: (v) => `${Math.round(v * 100)}%` },
-    { key: "reverb", label: "残響", min: 0, max: 1, step: 0.01, format: (v) => `${Math.round(v * 100)}%` },
-    { key: "width", label: "広がり", min: 0, max: 1, step: 0.01, format: (v) => `${Math.round(v * 100)}%` },
-    {
-      key: "bass",
-      label: "低音",
-      min: 0,
-      max: 1,
-      step: 0.01,
-      format: (v) => {
-        const db = -2 + v * 10;
-        return `${db >= 0 ? "+" : ""}${db.toFixed(1)} dB`;
-      },
-    },
-    { key: "volume", label: "音量", min: 0.2, max: 1.4, step: 0.01, format: (v) => `${Math.round(v * 100)}%` },
-  ];
+  function safeStorageSet(payload) {
+    try {
+      chrome.storage.local.set(payload, () => {
+        if (chrome.runtime?.lastError) {
+          console.warn("[Like-a-Live] Storage save failed:", chrome.runtime.lastError.message);
+        }
+      });
+    } catch {
+      // Ignore context-invalidated errors after extension reload.
+    }
+  }
 
   function loadSettings() {
     return new Promise((resolve) => {
-      chrome.storage.local.get(STORAGE_KEY, (data) => {
-        resolve(normalizeSettings(data?.[STORAGE_KEY]));
-      });
+      try {
+        chrome.storage.local.get(STORAGE_KEY, (data) => {
+          if (chrome.runtime?.lastError) {
+            resolve({ ...DEFAULT_SETTINGS });
+            return;
+          }
+          resolve(normalizeSettings(data?.[STORAGE_KEY]));
+        });
+      } catch {
+        resolve({ ...DEFAULT_SETTINGS });
+      }
     });
   }
 
+  function clearPersistTimer() {
+    if (persistTimer) {
+      window.clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    hasPendingPersist = false;
+  }
+
+  function flushPersist() {
+    if (!hasPendingPersist) return;
+    clearPersistTimer();
+    safeStorageSet({ [STORAGE_KEY]: currentSettings });
+  }
+
   function persistSettingsSoon() {
+    hasPendingPersist = true;
     if (persistTimer) {
       window.clearTimeout(persistTimer);
     }
     persistTimer = window.setTimeout(() => {
       persistTimer = null;
-      chrome.storage.local.set({ [STORAGE_KEY]: currentSettings });
+      hasPendingPersist = false;
+      safeStorageSet({ [STORAGE_KEY]: currentSettings });
     }, 80);
   }
 
-  function saveSettings(partial, immediatePersist = false) {
+  function saveSettings(partial, immediatePersist = false, fromUserGesture = false) {
     currentSettings = normalizeSettings({ ...currentSettings, ...partial });
-    applyToActiveVideo();
+    applyToActiveVideo(fromUserGesture);
     syncUI();
     if (immediatePersist) {
-      if (persistTimer) {
-        window.clearTimeout(persistTimer);
-        persistTimer = null;
-      }
-      chrome.storage.local.set({ [STORAGE_KEY]: currentSettings });
+      clearPersistTimer();
+      safeStorageSet({ [STORAGE_KEY]: currentSettings });
     } else {
       persistSettingsSoon();
     }
@@ -92,6 +115,20 @@
     return processor;
   }
 
+  function findPlayer() {
+    return document.querySelector("#movie_player");
+  }
+
+  function findPlayerVideo() {
+    const player = findPlayer();
+    if (!player) return null;
+    return player.querySelector("video.html5-main-video") || player.querySelector("video");
+  }
+
+  function getPlayerElement(selector) {
+    return findPlayer()?.querySelector(selector) || null;
+  }
+
   function applyToActiveVideo(fromUserGesture = false) {
     const video = findPlayerVideo();
     if (!video) return;
@@ -115,28 +152,24 @@
     }
   }
 
-  function findPlayer() {
-    return document.querySelector("#movie_player");
-  }
-
-  function findPlayerVideo() {
-    const player = findPlayer();
-    if (!player) return null;
-    return player.querySelector("video.html5-main-video") || player.querySelector("video");
-  }
-
   function showStatusNotice(message) {
-    const notice = document.querySelector(".yt-live-notice");
+    const notice = getPlayerElement(".yt-live-notice");
     if (!notice) return;
     notice.textContent = message;
     notice.hidden = false;
+    setPopoverOpen(true);
   }
 
   function clearStatusNotice() {
-    const notice = document.querySelector(".yt-live-notice");
+    const notice = getPlayerElement(".yt-live-notice");
     if (!notice) return;
     notice.textContent = "";
     notice.hidden = true;
+  }
+
+  function toggleLiveFromUser() {
+    clearStatusNotice();
+    saveSettings({ enabled: !currentSettings.enabled }, true, true);
   }
 
   function createControlUI() {
@@ -155,12 +188,7 @@
 
     toggleBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      clearStatusNotice();
-      const nextEnabled = !currentSettings.enabled;
-      currentSettings = normalizeSettings({ ...currentSettings, enabled: nextEnabled });
-      applyToActiveVideo(true);
-      syncUI();
-      chrome.storage.local.set({ [STORAGE_KEY]: currentSettings });
+      toggleLiveFromUser();
     });
 
     const panelBtn = document.createElement("button");
@@ -185,19 +213,15 @@
     return wrap;
   }
 
-  function updateSliderFill(input, def, value) {
-    const pct = ((value - def.min) / (def.max - def.min)) * 100;
-    input.style.setProperty("--fill", `${Math.min(100, Math.max(0, pct))}%`);
-  }
-
   function createPopoverUI() {
     const popover = document.createElement("div");
     popover.className = "yt-live-popover";
     popover.hidden = true;
 
-    // Prevent YouTube shortcuts (space/k/arrow/f) while tweaking sliders.
-    popover.addEventListener("click", (e) => e.stopPropagation());
-    popover.addEventListener("keydown", (e) => e.stopPropagation());
+    // Prevent YouTube player shortcuts and click/fullscreen toggles while interacting with the panel.
+    for (const evt of ["click", "dblclick", "mousedown", "pointerdown", "keydown"]) {
+      popover.addEventListener(evt, (e) => e.stopPropagation());
+    }
 
     const header = document.createElement("div");
     header.className = "yt-live-popover-header";
@@ -307,8 +331,8 @@
 
   function setPopoverOpen(open) {
     popoverOpen = Boolean(open);
-    const popover = document.querySelector(".yt-live-popover");
-    const panelBtn = document.querySelector(".yt-live-panel-btn");
+    const popover = getPlayerElement(".yt-live-popover");
+    const panelBtn = getPlayerElement(".yt-live-panel-btn");
     if (popover) {
       popover.hidden = !popoverOpen;
     }
@@ -321,19 +345,19 @@
   function syncUI() {
     const enabled = currentSettings.enabled;
 
-    const toggleBtn = document.querySelector(".yt-live-toggle-btn");
+    const toggleBtn = getPlayerElement(".yt-live-toggle-btn");
     if (toggleBtn) {
       toggleBtn.classList.toggle("is-active", enabled);
       toggleBtn.setAttribute("aria-pressed", String(enabled));
     }
 
-    const wrap = document.querySelector(".yt-live-control-wrap");
+    const wrap = getPlayerElement(".yt-live-control-wrap");
     if (wrap) {
       wrap.classList.toggle("is-active", enabled);
       applyTheme(wrap, currentThemeId);
     }
 
-    const popover = document.querySelector(".yt-live-popover");
+    const popover = getPlayerElement(".yt-live-popover");
     if (popover) {
       popover.classList.toggle("is-active", enabled);
       applyTheme(popover, currentThemeId);
@@ -369,17 +393,21 @@
     const rightControls = player?.querySelector(".ytp-right-controls");
     if (!player || !rightControls) return;
 
-    if (!rightControls.querySelector(".yt-live-control-wrap")) {
-      activeControlsWrap = createControlUI();
-      rightControls.insertBefore(activeControlsWrap, rightControls.firstChild);
-    }
-
-    if (!player.querySelector(".yt-live-popover")) {
-      const popover = createPopoverUI();
-      player.appendChild(popover);
-    }
-
+    const hasWrap = Boolean(rightControls.querySelector(".yt-live-control-wrap"));
+    const hasPopover = Boolean(player.querySelector(".yt-live-popover"));
     const video = findPlayerVideo();
+
+    // Early return avoids unnecessary DOM writes during heavy YouTube DOM mutations.
+    if (hasWrap && hasPopover && video === activeVideo) return;
+
+    if (!hasWrap) {
+      rightControls.insertBefore(createControlUI(), rightControls.firstChild);
+    }
+
+    if (!hasPopover) {
+      player.appendChild(createPopoverUI());
+    }
+
     if (video && video !== activeVideo) {
       activeVideo = video;
       applyToActiveVideo(false);
@@ -426,17 +454,11 @@
       }
 
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyL") {
+        if (e.repeat) return;
         if (isEditableTarget(e.target)) return;
         if (!findPlayerVideo()) return;
         e.preventDefault();
-        clearStatusNotice();
-        currentSettings = normalizeSettings({
-          ...currentSettings,
-          enabled: !currentSettings.enabled,
-        });
-        applyToActiveVideo(true);
-        syncUI();
-        chrome.storage.local.set({ [STORAGE_KEY]: currentSettings });
+        toggleLiveFromUser();
       }
     });
 
@@ -445,9 +467,17 @@
       scheduleEnsureInjected();
     });
 
+    window.addEventListener("pagehide", flushPersist);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        flushPersist();
+      }
+    });
+
     chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName !== "local") return;
       if (changes[STORAGE_KEY]) {
+        clearPersistTimer();
         currentSettings = normalizeSettings(changes[STORAGE_KEY].newValue);
         applyToActiveVideo(false);
       }

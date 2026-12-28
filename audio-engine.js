@@ -1,33 +1,8 @@
 (() => {
   if (window.LiveAudioEngine) return;
 
-  const DEFAULT_SETTINGS = Object.freeze({
-    enabled: false,
-    distance: 0.50, // 0.0 (front) - 1.0 (back)
-    reverb: 0.40,   // 0.0 - 1.0 (subtle, clean gymnasium tail)
-    width: 0.85,    // 0.0 - 1.0 (wide enveloping space)
-    bass: 0.48,     // 0.0 - 1.0 (-2 dB to +8 dB)
-    volume: 0.95,   // 0.2 - 1.4
-  });
-
-  const STORAGE_KEY = "liveAudioSettings";
-
-  function clamp(value, min, max, fallback) {
-    const num = Number(value);
-    if (!Number.isFinite(num)) return fallback;
-    return Math.min(max, Math.max(min, num));
-  }
-
-  function normalizeSettings(raw = {}) {
-    return {
-      enabled: Boolean(raw.enabled),
-      distance: clamp(raw.distance, 0, 1, DEFAULT_SETTINGS.distance),
-      reverb: clamp(raw.reverb, 0, 1, DEFAULT_SETTINGS.reverb),
-      width: clamp(raw.width, 0, 1, DEFAULT_SETTINGS.width),
-      bass: clamp(raw.bass, 0, 1, DEFAULT_SETTINGS.bass),
-      volume: clamp(raw.volume, 0.2, 1.4, DEFAULT_SETTINGS.volume),
-    };
-  }
+  const { DEFAULT_SETTINGS, STORAGE_KEY, normalizeSettings } =
+    window.LiveAudioSettings;
 
   // Deterministic PRNG so the venue impulse response sounds consistent across sessions.
   function createRng(seed) {
@@ -142,21 +117,25 @@
       this.ctx = null;
       this.nodes = null;
       this.isAttached = false;
+      this.attachFailed = false;
       this.isDisposed = false;
       this.onStateError = null;
     }
 
     ensureGraph() {
-      if (this.isAttached || this.isDisposed) return true;
+      if (this.isAttached) return true;
+      if (this.attachFailed || this.isDisposed) return false;
 
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) {
+        this.attachFailed = true;
         this.onStateError?.("Web Audio API がこのブラウザで利用できません");
         return false;
       }
 
+      let ctx = null;
       try {
-        const ctx = new AudioCtx();
+        ctx = new AudioCtx();
         const source = ctx.createMediaElementSource(this.video);
 
         // Clean bypass path for smooth zero-click toggling.
@@ -233,13 +212,13 @@
         masterLimiter.attack.value = 0.003;
         masterLimiter.release.value = 0.09;
 
-        // Focused distant stage direct path (kept crisp, not muffled).
+        // Focused distant stage direct path (kept crisp; immediately synced by applySettings).
         const directBus = ctx.createGain();
-        directBus.gain.value = 0.81;
+        directBus.gain.value = 0.85;
 
         const distanceLPF = ctx.createBiquadFilter();
         distanceLPF.type = "lowpass";
-        distanceLPF.frequency.value = 10500;
+        distanceLPF.frequency.value = 8580;
         distanceLPF.Q.value = 0.55;
 
         // Narrow direct stereo slightly so it feels forward like a stage across the gym floor.
@@ -255,7 +234,7 @@
         const dSideR = ctx.createGain();
         dSideR.gain.value = -0.5;
         const dSideGain = ctx.createGain();
-        dSideGain.gain.value = 0.54;
+        dSideGain.gain.value = 0.59;
         const dSideInvert = ctx.createGain();
         dSideInvert.gain.value = -1;
 
@@ -383,7 +362,11 @@
         this.applySettings(this.settings, true);
         return true;
       } catch (err) {
-        console.warn("[Live Audio] AudioContext attach failed:", err);
+        this.attachFailed = true;
+        if (ctx) {
+          ctx.close().catch(() => {});
+        }
+        console.warn("[Like-a-Live] AudioContext attach failed:", err);
         this.onStateError?.("音声エンジンへの接続に失敗しました");
         return false;
       }
@@ -394,7 +377,7 @@
         try {
           await this.ctx.resume();
         } catch (err) {
-          console.warn("[Live Audio] AudioContext resume failed:", err);
+          console.warn("[Like-a-Live] AudioContext resume failed:", err);
         }
       }
     }
