@@ -212,13 +212,13 @@
   height: 4px;
   margin: 2px 0;
   border-radius: 999px;
-  background: linear-gradient(
-    to right,
-    var(--live-accent) 0%,
-    var(--live-accent) var(--fill, 0%),
-    rgba(255, 255, 255, 0.22) var(--fill, 0%),
-    rgba(255, 255, 255, 0.22) 100%
+  background-color: rgba(255, 255, 255, 0.22);
+  background-image: var(
+    --live-accent-gradient,
+    linear-gradient(var(--live-accent), var(--live-accent))
   );
+  background-size: var(--fill, 0%) 100%;
+  background-repeat: no-repeat;
   outline: none;
   cursor: pointer;
 }
@@ -237,7 +237,7 @@
 
 .yt-live-range::-webkit-slider-thumb:hover {
   transform: scale(1.16);
-  background: var(--live-accent);
+  background: var(--live-accent-gradient, var(--live-accent));
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45), 0 0 10px rgba(var(--live-accent-rgb), 0.72);
 }
 

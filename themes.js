@@ -14,7 +14,18 @@
       primaryLight: "#69f5de",
       accent: "#d4145a",
     },
-    // { id: "theme2", label: "テーマ2", primary: "#3b82f6", accent: "#f59e0b" },
+    { id: "theme2", label: "テーマ2", primary: "#eab308", accent: "#f5f5f5" },
+    { id: "theme3", label: "テーマ3", primary: "#f97316", accent: "#facc15" },
+    {
+      id: "theme4",
+      label: "テーマ4",
+      primary: "#ec4899",
+      accent: "#c9a24b",
+      accentGradient:
+        "linear-gradient(90deg, #9a7426 0%, #c9a24b 32%, #dfc06c 52%, #b08834 76%, #cca652 100%)",
+    },
+    { id: "theme5", label: "テーマ5", primary: "#ef233c", accent: "#a82032" },
+    { id: "theme6", label: "テーマ6", primary: "#2563eb", accent: "#facc15" },
   ]);
 
   const DEFAULT_THEME_ID = THEMES[0].id;
@@ -69,6 +80,11 @@
     element.style.setProperty("--live-primary-light", primaryLight);
     element.style.setProperty("--live-accent", accent);
     element.style.setProperty("--live-accent-rgb", toRgbString(accent));
+    if (theme.accentGradient) {
+      element.style.setProperty("--live-accent-gradient", theme.accentGradient);
+    } else {
+      element.style.removeProperty("--live-accent-gradient");
+    }
   }
 
   function loadThemeId() {
