@@ -19,6 +19,8 @@
   function createStorageSyncController({
     storage = getDefaultStorage(),
     storageKey,
+    schemaVersionKey = null,
+    schemaVersion = null,
     themeStorageKey,
     normalizeSettings,
     migrateSettingsRecord,
@@ -80,8 +82,9 @@
           resolve(normalizeSettings(fallback));
           return;
         }
+        const keys = schemaVersionKey ? [storageKey, schemaVersionKey] : storageKey;
         try {
-          storage.get(storageKey, (data) => {
+          storage.get(keys, (data) => {
             const runtimeErr =
               typeof chrome !== "undefined" ? chrome.runtime?.lastError : null;
             if (runtimeErr) {
@@ -90,15 +93,29 @@
               return;
             }
             const raw = data?.[storageKey];
+            const storedVersion = schemaVersionKey ? data?.[schemaVersionKey] : schemaVersion;
+            const needsVersionWrite =
+              Boolean(schemaVersionKey) &&
+              schemaVersion !== null &&
+              storedVersion !== schemaVersion;
+
             if (typeof migrateSettingsRecord === "function") {
               const result = migrateSettingsRecord(raw);
-              if (result.migrated) {
-                safeSet({ [storageKey]: result.settings });
+              if (result.migrated || needsVersionWrite) {
+                const payload = { [storageKey]: result.settings };
+                if (schemaVersionKey && schemaVersion !== null) {
+                  payload[schemaVersionKey] = schemaVersion;
+                }
+                safeSet(payload);
               }
               resolve(result.settings);
               return;
             }
-            resolve(normalizeSettings(raw));
+            const normalized = normalizeSettings(raw);
+            if (needsVersionWrite) {
+              safeSet({ [storageKey]: normalized, [schemaVersionKey]: schemaVersion });
+            }
+            resolve(normalized);
           });
         } catch (err) {
           if (!isContextInvalidatedError(err)) {
@@ -107,6 +124,14 @@
           resolve(normalizeSettings(fallback));
         }
       });
+    }
+
+    function saveTheme(themeId) {
+      const validId = getTheme(themeId).id;
+      if (themeStorageKey) {
+        safeSet({ [themeStorageKey]: validId });
+      }
+      return validId;
     }
 
     function clearTimer() {
@@ -174,6 +199,7 @@
     return {
       loadSettings,
       safeSet,
+      saveTheme,
       persistNow,
       schedulePersist,
       flush,

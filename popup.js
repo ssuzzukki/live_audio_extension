@@ -2,6 +2,8 @@
   const {
     DEFAULT_SETTINGS,
     STORAGE_KEY,
+    SCHEMA_VERSION_KEY,
+    SETTINGS_SCHEMA_VERSION,
     SLIDERS,
     normalizeSettings,
     migrateSettingsRecord,
@@ -14,7 +16,6 @@
     getTheme,
     applyTheme,
     loadThemeId,
-    saveThemeId,
   } = window.LiveAudioThemes;
   const { createStorageSyncController, populateThemeSelect } = window.LiveAudioStorageSync;
 
@@ -75,6 +76,8 @@
 
   const storageSync = createStorageSyncController({
     storageKey: STORAGE_KEY,
+    schemaVersionKey: SCHEMA_VERSION_KEY,
+    schemaVersion: SETTINGS_SCHEMA_VERSION,
     themeStorageKey: THEME_STORAGE_KEY,
     normalizeSettings,
     migrateSettingsRecord,
@@ -138,7 +141,7 @@
 
   themeSelect.addEventListener("change", () => {
     if (!isLoaded) return;
-    themeId = saveThemeId(themeSelect.value);
+    themeId = storageSync.saveTheme(themeSelect.value);
     render();
   });
 

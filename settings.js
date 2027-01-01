@@ -3,6 +3,7 @@
   if (globalObj.LiveAudioSettings && typeof module === "undefined") return;
 
   const STORAGE_KEY = "liveAudioSettings";
+  const SCHEMA_VERSION_KEY = "liveAudioSchemaVersion";
   const SETTINGS_SCHEMA_VERSION = 1;
 
   const DEFAULT_SETTINGS = Object.freeze({
@@ -102,6 +103,7 @@
 
   const api = {
     STORAGE_KEY,
+    SCHEMA_VERSION_KEY,
     SETTINGS_SCHEMA_VERSION,
     DEFAULT_SETTINGS,
     SLIDERS,

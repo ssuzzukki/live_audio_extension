@@ -5,6 +5,8 @@
   const {
     DEFAULT_SETTINGS,
     STORAGE_KEY,
+    SCHEMA_VERSION_KEY,
+    SETTINGS_SCHEMA_VERSION,
     SLIDERS,
     normalizeSettings,
     migrateSettingsRecord,
@@ -18,7 +20,6 @@
     getTheme,
     applyTheme,
     loadThemeId,
-    saveThemeId,
   } = window.LiveAudioThemes;
   const { createStorageSyncController, populateThemeSelect } = window.LiveAudioStorageSync;
 
@@ -34,6 +35,8 @@
 
   const storageSync = createStorageSyncController({
     storageKey: STORAGE_KEY,
+    schemaVersionKey: SCHEMA_VERSION_KEY,
+    schemaVersion: SETTINGS_SCHEMA_VERSION,
     themeStorageKey: THEME_STORAGE_KEY,
     normalizeSettings,
     migrateSettingsRecord,
@@ -96,7 +99,7 @@
 
   function isWatchLikePage() {
     const path = window.location.pathname;
-    return path === "/watch" || path.startsWith("/live/") || Boolean(findPlayer());
+    return path === "/watch" || path.startsWith("/live/");
   }
 
   function findPlayer() {
@@ -315,7 +318,8 @@
     themeSelect.setAttribute("aria-label", "カラーテーマ");
     populateThemeSelect(themeSelect, THEMES, currentThemeId);
     themeSelect.addEventListener("change", () => {
-      currentThemeId = saveThemeId(themeSelect.value);
+      clearStatusNotice();
+      currentThemeId = storageSync.saveTheme(themeSelect.value);
       syncUI();
     });
 

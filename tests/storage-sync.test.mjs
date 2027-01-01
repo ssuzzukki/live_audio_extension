@@ -3,8 +3,14 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
-const { DEFAULT_SETTINGS, STORAGE_KEY, normalizeSettings, migrateSettingsRecord } =
-  require("../settings.js");
+const {
+  DEFAULT_SETTINGS,
+  STORAGE_KEY,
+  SCHEMA_VERSION_KEY,
+  SETTINGS_SCHEMA_VERSION,
+  normalizeSettings,
+  migrateSettingsRecord,
+} = require("../settings.js");
 const { THEME_STORAGE_KEY, getTheme } = require("../themes.js");
 const { isContextInvalidatedError, createStorageSyncController } =
   require("../storage-sync.js");
@@ -105,7 +111,7 @@ test("schedulePersist protects pending drag from external overwrite and flush co
   assert.equal(writes[0][STORAGE_KEY].distance, 0.8);
 });
 
-test("loadSettings migrates legacy keys and persists cleaned object", async () => {
+test("loadSettings migrates legacy keys and persists cleaned object with schemaVersion", async () => {
   const writes = [];
   const controller = createStorageSyncController({
     storage: {
@@ -113,6 +119,8 @@ test("loadSettings migrates legacy keys and persists cleaned object", async () =
       get: (_, cb) => cb({ [STORAGE_KEY]: { enabled: true, pan: 0.5, reverb: 0.3 } }),
     },
     storageKey: STORAGE_KEY,
+    schemaVersionKey: SCHEMA_VERSION_KEY,
+    schemaVersion: SETTINGS_SCHEMA_VERSION,
     themeStorageKey: THEME_STORAGE_KEY,
     normalizeSettings,
     migrateSettingsRecord,
@@ -125,4 +133,31 @@ test("loadSettings migrates legacy keys and persists cleaned object", async () =
   assert.ok(!("pan" in loaded));
   assert.equal(writes.length, 1);
   assert.ok(!("pan" in writes[0][STORAGE_KEY]));
+  assert.equal(writes[0][SCHEMA_VERSION_KEY], SETTINGS_SCHEMA_VERSION);
+});
+
+test("saveTheme persists valid theme id and forwards storage errors", () => {
+  const errors = [];
+  const writes = [];
+  const controller = createStorageSyncController({
+    storage: {
+      set: (payload) => {
+        writes.push(payload);
+        throw new Error("Quota exceeded");
+      },
+      get: (_, cb) => cb({}),
+    },
+    storageKey: STORAGE_KEY,
+    themeStorageKey: THEME_STORAGE_KEY,
+    normalizeSettings,
+    migrateSettingsRecord,
+    getTheme,
+    onStorageError: (msg) => errors.push(msg),
+  });
+
+  const chosen = controller.saveTheme("theme999");
+  assert.equal(chosen, "theme1");
+  assert.equal(writes[0][THEME_STORAGE_KEY], "theme1");
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /Quota exceeded/);
 });

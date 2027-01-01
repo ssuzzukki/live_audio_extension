@@ -139,17 +139,19 @@
     });
   }
 
-  function saveThemeId(themeId) {
+  function saveThemeId(themeId, onError) {
     const validId = getTheme(themeId).id;
     try {
       chrome.storage.local.set({ [THEME_STORAGE_KEY]: validId }, () => {
         if (chrome.runtime?.lastError) {
           console.warn("[Like-a-Live] Theme save failed:", chrome.runtime.lastError.message);
+          onError?.(chrome.runtime.lastError.message);
         }
       });
     } catch (err) {
       if (!isContextInvalidatedError(err)) {
         console.warn("[Like-a-Live] Theme save threw:", err);
+        onError?.(String(err?.message || err));
       }
     }
     return validId;

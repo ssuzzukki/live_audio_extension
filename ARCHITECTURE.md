@@ -4,11 +4,11 @@
 
 | ファイル | 役割 |
 | :--- | :--- |
-| `settings.js` | `STORAGE_KEY`、`SETTINGS_SCHEMA_VERSION`、`DEFAULT_SETTINGS`、`SLIDERS`、`clamp`、`normalizeSettings`、`migrateSettingsRecord`、`updateSliderFill` |
+| `settings.js` | `STORAGE_KEY`、`SCHEMA_VERSION_KEY`、`SETTINGS_SCHEMA_VERSION`、`DEFAULT_SETTINGS`、`SLIDERS`、`clamp`、`normalizeSettings`、`migrateSettingsRecord`、`updateSliderFill` |
 | `themes.js` | カラーテーマ定義（`THEMES`）、`accentGradient` 安全性検証、CSS 変数適用、テーマ読み書き |
-| `storage-sync.js` | `chrome.storage.local` のデバウンス保存・`flush`・複数エコー抑止（FIFO `MAX_RECENT_ECHOES=8`）・マイグレーション |
-| `audio-engine.js` | `computeAudioParams`、IR 生成（決定論 PRNG＋2 段 LPF）、`VideoLiveProcessor`（クロスフェード、動的 DSP 切断、自動再生復帰） |
-| `content.js` | YouTube `#movie_player` への UI 注入（`innerHTML` 不使用）、SPA 遷移追従、ルート別 `MutationObserver` 制御、`Alt+L` |
+| `storage-sync.js` | `chrome.storage.local` のデバウンス保存・`flush`・複数エコー抑止（FIFO `MAX_RECENT_ECHOES=8`）・マイグレーション＆`schemaVersion` 永続化・テーマ保存エラー通知 |
+| `audio-engine.js` | `computeAudioParams`、IR 生成（決定論 PRNG＋2 段 LPF＋`sampleRate` 別キャッシュ）、`VideoLiveProcessor`（クロスフェード、`350ms` 遅延動的 DSP 切断、自動再生復帰） |
+| `content.js` | YouTube `#movie_player` への UI 注入（`innerHTML` 不使用）、SPA 遷移追従、URL ベース `MutationObserver` 制御（`/watch`・`/live/`）、`Alt+L` |
 | `popup.html` / `popup.js` | ツールバーポップアップ UI・`isLoaded` ガード付き同期 |
 
 ## 音声信号経路（`audio-engine.js`）

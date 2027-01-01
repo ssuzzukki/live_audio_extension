@@ -5,12 +5,13 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   package-and-release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -23,7 +24,7 @@ jobs:
           node scripts/check.mjs
           node --test tests/*.test.mjs
 
-      - name: Build clean extension ZIP
+      - name: Build and verify clean extension ZIP
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           MANIFEST_VERSION="$(node -p "require('./manifest.json').version")"
@@ -44,6 +45,12 @@ jobs:
             popup.js \
             README.md \
             LICENSE
+          TMP_DIR="$(mktemp -d)"
+          unzip -q "$ZIP_NAME" -d "$TMP_DIR"
+          test -f "$TMP_DIR/manifest.json"
+          test ! -d "$TMP_DIR/tests"
+          test ! -d "$TMP_DIR/.github"
+          rm -rf "$TMP_DIR"
           echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
 
       - name: Upload ZIP to GitHub Release

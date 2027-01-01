@@ -1,5 +1,6 @@
 {
   "manifest_version": 3,
+  "minimum_chrome_version": "109",
   "name": "Like-a-Live",
   "version": "1.0.0",
   "description": "YouTube の再生画面に LIVE ボタンを追加し、音声をリアルタイムでライブ会場風の響きに変換します。",

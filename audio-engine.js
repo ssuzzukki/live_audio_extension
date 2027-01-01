@@ -11,7 +11,8 @@
 
   const CROSSFADE_TAU_SEC = 0.04;
   const DELAY_TAU_SEC = 0.085;
-  const DISCONNECT_DELAY_MS = 260;
+  const DISCONNECT_DELAY_MS = 350;
+  const irDataCache = new Map();
 
   function ignoreExpectedAudioStateError(err, context) {
     const name = err?.name || "";
@@ -71,14 +72,11 @@
     };
   }
 
-  // Generates a smooth, hiss-free stereo IR modeled after a gymnasium without white-noise wash.
-  function createGymnasiumIR(ctx) {
-    const sampleRate = ctx.sampleRate;
+  function buildGymnasiumIRData(sampleRate) {
     const durationSec = 2.45;
     const length = Math.max(1, Math.floor(sampleRate * durationSec));
-    const buffer = ctx.createBuffer(2, length, sampleRate);
-    const left = buffer.getChannelData(0);
-    const right = buffer.getChannelData(1);
+    const left = new Float32Array(length);
+    const right = new Float32Array(length);
 
     const rngL = createRng(0x1a7e2026);
     const rngR = createRng(0x9b3c41f7);
@@ -150,7 +148,25 @@
       }
     }
 
+    return { length, left, right };
+  }
+
+  // Generates (or reuses cached) smooth, hiss-free stereo IR modeled after a gymnasium.
+  function createGymnasiumIR(ctx) {
+    const sampleRate = ctx.sampleRate;
+    let cached = irDataCache.get(sampleRate);
+    if (!cached) {
+      cached = buildGymnasiumIRData(sampleRate);
+      irDataCache.set(sampleRate, cached);
+    }
+    const buffer = ctx.createBuffer(2, cached.length, sampleRate);
+    buffer.getChannelData(0).set(cached.left);
+    buffer.getChannelData(1).set(cached.right);
     return buffer;
+  }
+
+  function clearIRCache() {
+    irDataCache.clear();
   }
 
   class VideoLiveProcessor {
@@ -480,18 +496,21 @@
     }
 
     async resumeIfNeeded() {
-      if (!this.ctx || this.ctx.state !== "suspended") {
+      const ctx = this.ctx;
+      if (!ctx || ctx.state !== "suspended") {
         this.clearResumeGestureListeners();
         return;
       }
       try {
-        await this.ctx.resume();
-        if (this.ctx.state === "running") {
+        await ctx.resume();
+        if (this.isDisposed || this.ctx !== ctx) return;
+        if (ctx.state === "running") {
           this.clearResumeGestureListeners();
         } else {
           this.ensureResumeGestureListeners();
         }
       } catch (err) {
+        if (this.isDisposed || this.ctx !== ctx) return;
         console.warn("[Like-a-Live] AudioContext resume failed:", err);
         this.ensureResumeGestureListeners();
       }
@@ -552,10 +571,12 @@
   }
 
   const api = {
+    DISCONNECT_DELAY_MS,
     createRng,
     createWarmthCurve,
     computeAudioParams,
     createGymnasiumIR,
+    clearIRCache,
     VideoLiveProcessor,
   };
 
