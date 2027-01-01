@@ -1,8 +1,26 @@
 (() => {
-  if (window.LiveAudioEngine) return;
+  const globalObj = typeof window !== "undefined" ? window : globalThis;
+  if (globalObj.LiveAudioEngine && typeof module === "undefined") return;
 
-  const { DEFAULT_SETTINGS, STORAGE_KEY, normalizeSettings } =
-    window.LiveAudioSettings;
+  const settingsModule =
+    typeof module !== "undefined" && module.exports
+      ? require("./settings.js")
+      : window.LiveAudioSettings;
+
+  const { normalizeSettings } = settingsModule;
+
+  const CROSSFADE_TAU_SEC = 0.04;
+  const DELAY_TAU_SEC = 0.085;
+  const DISCONNECT_DELAY_MS = 350;
+  const irDataCache = new Map();
+
+  function ignoreExpectedAudioStateError(err, context) {
+    const name = err?.name || "";
+    if (name === "InvalidStateError" || name === "NotFoundError" || name === "InvalidAccessError") {
+      return;
+    }
+    console.warn(`[Like-a-Live] ${context}:`, err);
+  }
 
   // Deterministic PRNG so the venue impulse response sounds consistent across sessions.
   function createRng(seed) {
@@ -26,14 +44,39 @@
     return curve;
   }
 
-  // Generates a smooth, hiss-free stereo IR modeled after a gymnasium without white-noise wash.
-  function createGymnasiumIR(ctx) {
-    const sampleRate = ctx.sampleRate;
+  // Single source of truth for DSP parameter mapping (used for both init and live updates).
+  function computeAudioParams(settings) {
+    const normalized = normalizeSettings(settings);
+    const dist = normalized.distance; // 0 (front) .. 1 (back)
+    const directCutoff = 16000 * Math.pow(4600 / 16000, dist);
+    const directStageWidth = 0.90 - dist * 0.62; // 0.90 (front wide) .. 0.28 (far centered)
+    const directScale = 1.15 - dist * 0.58; // 1.15 .. 0.57
+    const reverbDistScale = 0.55 + dist * 0.90; // 0.55 .. 1.45
+    const preDelaySec = 0.042 - dist * 0.022; // 42ms (front) .. 20ms (near back wall)
+
+    const bassDb = -2 + normalized.bass * 10; // -2 dB .. +8 dB
+    const sideFactor = 0.7 + normalized.width * 1.45; // 0.7 .. 2.15 (enveloping gym width)
+    const reverbLevel = normalized.reverb * 0.68 * reverbDistScale;
+    const directLevel = (1.06 - normalized.reverb * 0.18) * directScale;
+
+    return {
+      bassDb,
+      directCutoff,
+      directStageWidth,
+      preDelaySec,
+      sideFactor,
+      reverbLevel,
+      directLevel,
+      dryTarget: normalized.enabled ? 0 : 1,
+      wetTarget: normalized.enabled ? normalized.volume : 0,
+    };
+  }
+
+  function buildGymnasiumIRData(sampleRate) {
     const durationSec = 2.45;
-    const length = Math.floor(sampleRate * durationSec);
-    const buffer = ctx.createBuffer(2, length, sampleRate);
-    const left = buffer.getChannelData(0);
-    const right = buffer.getChannelData(1);
+    const length = Math.max(1, Math.floor(sampleRate * durationSec));
+    const left = new Float32Array(length);
+    const right = new Float32Array(length);
 
     const rngL = createRng(0x1a7e2026);
     const rngR = createRng(0x9b3c41f7);
@@ -52,7 +95,6 @@
     for (const tap of earlyReflections) {
       const idx = Math.floor((tap.ms / 1000) * sampleRate);
       if (idx >= 0 && idx < length) {
-        // Soft rounded pulse (no sharp white-noise burst).
         const pulseLen = Math.max(8, Math.floor(sampleRate * 0.004));
         for (let s = 0; s < pulseLen && idx + s < length; s++) {
           const win = Math.sin((Math.PI * (s + 0.5)) / pulseLen);
@@ -78,7 +120,6 @@
       const decay = Math.exp((-4.6 * t) / decayTime);
       const env = fadeIn * decay;
 
-      // Strong progressive 2-pole damping keeps the tail silky and noise-free.
       const progress = i / length;
       const lpCoeff = 0.58 + progress * 0.26;
 
@@ -107,7 +148,25 @@
       }
     }
 
+    return { length, left, right };
+  }
+
+  // Generates (or reuses cached) smooth, hiss-free stereo IR modeled after a gymnasium.
+  function createGymnasiumIR(ctx) {
+    const sampleRate = ctx.sampleRate;
+    let cached = irDataCache.get(sampleRate);
+    if (!cached) {
+      cached = buildGymnasiumIRData(sampleRate);
+      irDataCache.set(sampleRate, cached);
+    }
+    const buffer = ctx.createBuffer(2, cached.length, sampleRate);
+    buffer.getChannelData(0).set(cached.left);
+    buffer.getChannelData(1).set(cached.right);
     return buffer;
+  }
+
+  function clearIRCache() {
+    irDataCache.clear();
   }
 
   class VideoLiveProcessor {
@@ -117,16 +176,73 @@
       this.ctx = null;
       this.nodes = null;
       this.isAttached = false;
+      this.isWetConnected = false;
       this.attachFailed = false;
       this.isDisposed = false;
+      this.disconnectTimer = null;
+      this.resumeGestureCleanup = null;
       this.onStateError = null;
+    }
+
+    clearDisconnectTimer() {
+      if (this.disconnectTimer !== null) {
+        clearTimeout(this.disconnectTimer);
+        this.disconnectTimer = null;
+      }
+    }
+
+    connectWetBranch() {
+      this.clearDisconnectTimer();
+      if (!this.nodes || this.isWetConnected) return;
+      this.nodes.source.connect(this.nodes.preTrim);
+      this.isWetConnected = true;
+    }
+
+    scheduleDisconnectWetBranch() {
+      this.clearDisconnectTimer();
+      if (!this.nodes || !this.isWetConnected) return;
+      this.disconnectTimer = setTimeout(() => {
+        this.disconnectTimer = null;
+        if (!this.nodes || this.settings.enabled || !this.isWetConnected) return;
+        try {
+          this.nodes.source.disconnect(this.nodes.preTrim);
+        } catch (err) {
+          ignoreExpectedAudioStateError(err, "Wet branch disconnect");
+        }
+        this.isWetConnected = false;
+      }, DISCONNECT_DELAY_MS);
+    }
+
+    clearResumeGestureListeners() {
+      if (this.resumeGestureCleanup) {
+        this.resumeGestureCleanup();
+        this.resumeGestureCleanup = null;
+      }
+    }
+
+    ensureResumeGestureListeners() {
+      if (this.resumeGestureCleanup || typeof document === "undefined") return;
+      const onGesture = () => {
+        this.clearResumeGestureListeners();
+        if (this.settings.enabled && !this.isDisposed) {
+          this.resumeIfNeeded();
+        }
+      };
+      document.addEventListener("pointerdown", onGesture, { once: true, passive: true });
+      document.addEventListener("keydown", onGesture, { once: true, passive: true });
+      this.resumeGestureCleanup = () => {
+        document.removeEventListener("pointerdown", onGesture);
+        document.removeEventListener("keydown", onGesture);
+      };
     }
 
     ensureGraph() {
       if (this.isAttached) return true;
       if (this.attachFailed || this.isDisposed) return false;
 
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const AudioCtx =
+        (typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext)) ||
+        globalObj.AudioContext;
       if (!AudioCtx) {
         this.attachFailed = true;
         this.onStateError?.("Web Audio API がこのブラウザで利用できません");
@@ -137,6 +253,7 @@
       try {
         ctx = new AudioCtx();
         const source = ctx.createMediaElementSource(this.video);
+        const initial = computeAudioParams(this.settings);
 
         // Clean bypass path for smooth zero-click toggling.
         const dryGain = ctx.createGain();
@@ -159,6 +276,7 @@
         const lowShelf = ctx.createBiquadFilter();
         lowShelf.type = "lowshelf";
         lowShelf.frequency.value = 115;
+        lowShelf.gain.value = initial.bassDb;
 
         const bodyPunch = ctx.createBiquadFilter();
         bodyPunch.type = "peaking";
@@ -212,13 +330,13 @@
         masterLimiter.attack.value = 0.003;
         masterLimiter.release.value = 0.09;
 
-        // Focused distant stage direct path (kept crisp; immediately synced by applySettings).
+        // Focused distant stage direct path.
         const directBus = ctx.createGain();
-        directBus.gain.value = 0.85;
+        directBus.gain.value = initial.directLevel;
 
         const distanceLPF = ctx.createBiquadFilter();
         distanceLPF.type = "lowpass";
-        distanceLPF.frequency.value = 8580;
+        distanceLPF.frequency.value = initial.directCutoff;
         distanceLPF.Q.value = 0.55;
 
         // Narrow direct stereo slightly so it feels forward like a stage across the gym floor.
@@ -234,7 +352,7 @@
         const dSideR = ctx.createGain();
         dSideR.gain.value = -0.5;
         const dSideGain = ctx.createGain();
-        dSideGain.gain.value = 0.59;
+        dSideGain.gain.value = initial.directStageWidth;
         const dSideInvert = ctx.createGain();
         dSideInvert.gain.value = -1;
 
@@ -245,18 +363,18 @@
         reverbSendHPF.Q.value = 0.707;
 
         const reverbPreDelay = ctx.createDelay(0.2);
-        reverbPreDelay.delayTime.value = 0.030;
+        reverbPreDelay.delayTime.value = initial.preDelaySec;
 
         const convolver = ctx.createConvolver();
         convolver.buffer = createGymnasiumIR(ctx);
 
-        // Aggressive high-cut on reverb return eliminates white-noise wash completely.
         const reverbReturnLPF = ctx.createBiquadFilter();
         reverbReturnLPF.type = "lowpass";
         reverbReturnLPF.frequency.value = 2800;
         reverbReturnLPF.Q.value = 0.7;
 
         const reverbWet = ctx.createGain();
+        reverbWet.gain.value = initial.reverbLevel;
 
         // Phase-safe Mid/Side stereo widener applied to the clean gym reverb.
         const splitter = ctx.createChannelSplitter(2);
@@ -274,6 +392,7 @@
         const sideFromR = ctx.createGain();
         sideFromR.gain.value = -0.5;
         const sideGain = ctx.createGain();
+        sideGain.gain.value = initial.sideFactor;
         const sideInvert = ctx.createGain();
         sideInvert.gain.value = -1;
 
@@ -281,7 +400,7 @@
         source.connect(dryGain);
         dryGain.connect(ctx.destination);
 
-        // Processed routing.
+        // Processed routing (source -> preTrim is dynamically toggled to save CPU when OFF).
         source.connect(preTrim);
         preTrim.connect(subHPF);
         subHPF.connect(lowShelf);
@@ -333,7 +452,6 @@
         sideFromL.connect(sideGain);
         sideFromR.connect(sideGain);
 
-        // Out L = M + k*S, Out R = M - k*S
         midSum.connect(merger, 0, 0);
         midSum.connect(merger, 0, 1);
         sideGain.connect(merger, 0, 0);
@@ -347,6 +465,8 @@
 
         this.ctx = ctx;
         this.nodes = {
+          source,
+          preTrim,
           dryGain,
           wetMaster,
           lowShelf,
@@ -358,13 +478,16 @@
           sideGain,
         };
         this.isAttached = true;
+        this.isWetConnected = true;
 
         this.applySettings(this.settings, true);
         return true;
       } catch (err) {
         this.attachFailed = true;
         if (ctx) {
-          ctx.close().catch(() => {});
+          ctx.close().catch((closeErr) => {
+            ignoreExpectedAudioStateError(closeErr, "AudioContext close after attach failure");
+          });
         }
         console.warn("[Like-a-Live] AudioContext attach failed:", err);
         this.onStateError?.("音声エンジンへの接続に失敗しました");
@@ -373,12 +496,23 @@
     }
 
     async resumeIfNeeded() {
-      if (this.ctx && this.ctx.state === "suspended") {
-        try {
-          await this.ctx.resume();
-        } catch (err) {
-          console.warn("[Like-a-Live] AudioContext resume failed:", err);
+      const ctx = this.ctx;
+      if (!ctx || ctx.state !== "suspended") {
+        this.clearResumeGestureListeners();
+        return;
+      }
+      try {
+        await ctx.resume();
+        if (this.isDisposed || this.ctx !== ctx) return;
+        if (ctx.state === "running") {
+          this.clearResumeGestureListeners();
+        } else {
+          this.ensureResumeGestureListeners();
         }
+      } catch (err) {
+        if (this.isDisposed || this.ctx !== ctx) return;
+        console.warn("[Like-a-Live] AudioContext resume failed:", err);
+        this.ensureResumeGestureListeners();
       }
     }
 
@@ -391,57 +525,65 @@
 
       if (!this.isAttached || !this.ctx || !this.nodes) return;
 
+      if (this.settings.enabled) {
+        this.connectWetBranch();
+      } else {
+        this.scheduleDisconnectWetBranch();
+      }
+
+      const params = computeAudioParams(this.settings);
       const now = this.ctx.currentTime;
-      const tau = immediate ? 0.005 : 0.04;
-      const delayTau = immediate ? 0.005 : 0.085;
+      const tau = immediate ? 0.005 : CROSSFADE_TAU_SEC;
+      const delayTau = immediate ? 0.005 : DELAY_TAU_SEC;
 
-      const dist = this.settings.distance; // 0 (front) .. 1 (back)
-      const directCutoff = 16000 * Math.pow(4600 / 16000, dist);
-      const directStageWidth = 0.90 - dist * 0.62; // 0.90 (front wide) .. 0.28 (far centered)
-      const directScale = 1.15 - dist * 0.58; // 1.15 .. 0.57
-      const reverbDistScale = 0.55 + dist * 0.90; // 0.55 .. 1.45
-      const preDelaySec = 0.042 - dist * 0.022; // 42ms (front) .. 20ms (near back wall)
+      this.nodes.lowShelf.gain.setTargetAtTime(params.bassDb, now, tau);
+      this.nodes.distanceLPF.frequency.setTargetAtTime(params.directCutoff, now, tau);
+      this.nodes.dSideGain.gain.setTargetAtTime(params.directStageWidth, now, tau);
+      this.nodes.reverbPreDelay.delayTime.setTargetAtTime(params.preDelaySec, now, delayTau);
+      this.nodes.sideGain.gain.setTargetAtTime(params.sideFactor, now, tau);
+      this.nodes.reverbWet.gain.setTargetAtTime(params.reverbLevel, now, tau);
+      this.nodes.directBus.gain.setTargetAtTime(params.directLevel, now, tau);
 
-      const bassDb = -2 + this.settings.bass * 10; // -2 dB .. +8 dB
-      const sideFactor = 0.7 + this.settings.width * 1.45; // 0.7 .. 2.15 (enveloping gym width)
-      const reverbLevel = this.settings.reverb * 0.68 * reverbDistScale;
-      // Keep direct sound bold and punchy while scaling naturally with distance and reverb.
-      const directLevel = (1.06 - this.settings.reverb * 0.18) * directScale;
-
-      const dryTarget = this.settings.enabled ? 0 : 1;
-      const wetTarget = this.settings.enabled ? this.settings.volume : 0;
-
-      this.nodes.lowShelf.gain.setTargetAtTime(bassDb, now, tau);
-      this.nodes.distanceLPF.frequency.setTargetAtTime(directCutoff, now, tau);
-      this.nodes.dSideGain.gain.setTargetAtTime(directStageWidth, now, tau);
-      this.nodes.reverbPreDelay.delayTime.setTargetAtTime(preDelaySec, now, delayTau);
-      this.nodes.sideGain.gain.setTargetAtTime(sideFactor, now, tau);
-      this.nodes.reverbWet.gain.setTargetAtTime(reverbLevel, now, tau);
-      this.nodes.directBus.gain.setTargetAtTime(directLevel, now, tau);
-
-      this.nodes.dryGain.gain.setTargetAtTime(dryTarget, now, tau);
-      this.nodes.wetMaster.gain.setTargetAtTime(wetTarget, now, tau);
+      this.nodes.dryGain.gain.setTargetAtTime(params.dryTarget, now, tau);
+      this.nodes.wetMaster.gain.setTargetAtTime(params.wetTarget, now, tau);
 
       if (this.settings.enabled) {
         this.resumeIfNeeded();
+      } else {
+        this.clearResumeGestureListeners();
       }
     }
 
     dispose() {
       this.isDisposed = true;
+      this.clearDisconnectTimer();
+      this.clearResumeGestureListeners();
       if (this.ctx) {
-        this.ctx.close().catch(() => {});
+        this.ctx.close().catch((err) => {
+          ignoreExpectedAudioStateError(err, "AudioContext close on dispose");
+        });
         this.ctx = null;
       }
       this.nodes = null;
       this.isAttached = false;
+      this.isWetConnected = false;
     }
   }
 
-  window.LiveAudioEngine = {
-    DEFAULT_SETTINGS,
-    STORAGE_KEY,
-    normalizeSettings,
+  const api = {
+    DISCONNECT_DELAY_MS,
+    createRng,
+    createWarmthCurve,
+    computeAudioParams,
+    createGymnasiumIR,
+    clearIRCache,
     VideoLiveProcessor,
   };
+
+  if (typeof window !== "undefined") {
+    window.LiveAudioEngine = api;
+  }
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  }
 })();

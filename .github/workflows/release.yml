@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions: {}
+
+jobs:
+  package-and-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+
+      - name: Run checks and unit tests
+        run: |
+          node scripts/check.mjs
+          node --test tests/*.test.mjs
+
+      - name: Build and verify clean extension ZIP
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          MANIFEST_VERSION="$(node -p "require('./manifest.json').version")"
+          if [ "$VERSION" != "$MANIFEST_VERSION" ]; then
+            echo "Tag version ($VERSION) does not match manifest.json ($MANIFEST_VERSION)"
+            exit 1
+          fi
+          ZIP_NAME="Like-a-Live-${GITHUB_REF_NAME}.zip"
+          zip -r "$ZIP_NAME" \
+            manifest.json \
+            settings.js \
+            themes.js \
+            storage-sync.js \
+            audio-engine.js \
+            content.js \
+            styles.css \
+            popup.html \
+            popup.js \
+            README.md \
+            LICENSE
+          TMP_DIR="$(mktemp -d)"
+          unzip -q "$ZIP_NAME" -d "$TMP_DIR"
+          test -f "$TMP_DIR/manifest.json"
+          test ! -d "$TMP_DIR/tests"
+          test ! -d "$TMP_DIR/.github"
+          rm -rf "$TMP_DIR"
+          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
+
+      - name: Upload ZIP to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ZIP_NAME }}
+          generate_release_notes: true
