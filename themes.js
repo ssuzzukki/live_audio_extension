@@ -16,8 +16,8 @@
       primaryText: "#ffffff",
       accent: "#d4145a",
     },
-    { id: "theme2", label: "テーマ2", primary: "#eab308", accent: "#f5f5f5" },
-    { id: "theme3", label: "テーマ3", primary: "#f97316", accent: "#facc15" },
+    { id: "theme2", label: "テーマ2", primary: "#eab308", primaryText: "#ffffff", accent: "#f5f5f5" },
+    { id: "theme3", label: "テーマ3", primary: "#f97316", primaryText: "#ffffff", accent: "#facc15" },
     {
       id: "theme4",
       label: "テーマ4",

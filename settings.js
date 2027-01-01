@@ -12,7 +12,7 @@
     reverb: 0.40,   // 0.0 - 1.0 (subtle, clean gymnasium tail)
     width: 0.85,    // 0.0 - 1.0 (wide enveloping space)
     bass: 0.48,     // 0.0 - 1.0 (-2 dB to +8 dB)
-    volume: 0.95,   // 0.2 - 1.4
+    volume: 0.70,   // 0.2 - 1.4
   });
 
   const SLIDERS = Object.freeze([
