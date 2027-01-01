@@ -47,7 +47,7 @@ Windows / macOS / Linux の Chrome・Edge・Brave などの Chromium 系ブラ�
 
 ### 方法 A：ZIP から導入（おすすめ・Git 不要）
 1. GitHub リポジトリの **Releases** ページから最新版の ZIP ファイル（例: `Like-a-Live-vX.Y.Z.zip`）をダウンロードする
-2. 任意の固定フォルダに解凍する（例: `C:\extensions\live_audio_extention`）  
+2. 任意の固定フォルダに解凍する（例: `C:\extensions\live_audio_extension`）  
    ※解凍したフォルダを削除・移動すると拡張機能が動かなくなるため、消さない場所に置いてください
 3. Chrome で `chrome://extensions/` を開く
 4. 右上の「デベロッパー モード」を ON にする
@@ -56,7 +56,7 @@ Windows / macOS / Linux の Chrome・Edge・Brave などの Chromium 系ブラ�
 
 ### 方法 B：Git で `main` ブランチから導入
 ```bash
-git clone -b main https://github.com/ssuzzukki/live_audio_extention.git
+git clone -b main https://github.com/ssuzzukki/live_audio_extension.git
 ```
 クローンしたフォルダを上記手順 3〜6 と同じ方法で Chrome に読み込みます。
 
@@ -70,7 +70,7 @@ git clone -b main https://github.com/ssuzzukki/live_audio_extention.git
 
 ### アップデート（Git）
 ```bash
-cd live_audio_extention
+cd live_audio_extension
 git pull origin main
 ```
 更新後、`chrome://extensions/` の **更新ボタン（↻）** を押し、YouTube タブをリロードします。
