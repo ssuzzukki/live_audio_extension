@@ -1,6 +1,12 @@
 (() => {
-  const { DEFAULT_SETTINGS, STORAGE_KEY, SLIDERS, normalizeSettings, updateSliderFill } =
-    window.LiveAudioSettings;
+  const {
+    DEFAULT_SETTINGS,
+    STORAGE_KEY,
+    SLIDERS,
+    normalizeSettings,
+    migrateSettingsRecord,
+    updateSliderFill,
+  } = window.LiveAudioSettings;
   const {
     THEME_STORAGE_KEY,
     THEMES,
@@ -10,12 +16,10 @@
     loadThemeId,
     saveThemeId,
   } = window.LiveAudioThemes;
+  const { createStorageSyncController, populateThemeSelect } = window.LiveAudioStorageSync;
 
   let settings = { ...DEFAULT_SETTINGS };
   let themeId = DEFAULT_THEME_ID;
-  let persistTimer = null;
-  let hasPendingPersist = false;
-  let lastSentSettingsJson = null;
   let isLoaded = false;
 
   const toggleBtn = document.getElementById("toggle-btn");
@@ -23,12 +27,7 @@
   const themeSelect = document.getElementById("theme-select");
   const resetBtn = document.getElementById("reset-btn");
 
-  for (const theme of THEMES) {
-    const opt = document.createElement("option");
-    opt.value = theme.id;
-    opt.textContent = theme.label;
-    themeSelect.appendChild(opt);
-  }
+  populateThemeSelect(themeSelect, THEMES, themeId);
 
   const inputs = new Map();
   const valueEls = new Map();
@@ -74,34 +73,19 @@
     valueEls.set(def.key, val);
   }
 
-  function safeStorageSet(payload) {
-    if (Object.prototype.hasOwnProperty.call(payload, STORAGE_KEY)) {
-      lastSentSettingsJson = JSON.stringify(payload[STORAGE_KEY]);
-    }
-    try {
-      chrome.storage.local.set(payload, () => {
-        if (chrome.runtime?.lastError) {
-          console.warn("[Like-a-Live] Storage save failed:", chrome.runtime.lastError.message);
-        }
-      });
-    } catch {
-      // Ignore context-invalidated errors.
-    }
-  }
-
-  function clearPersistTimer() {
-    if (persistTimer) {
-      window.clearTimeout(persistTimer);
-      persistTimer = null;
-    }
-    hasPendingPersist = false;
-  }
-
-  function flushPersist() {
-    if (!hasPendingPersist) return;
-    clearPersistTimer();
-    safeStorageSet({ [STORAGE_KEY]: settings });
-  }
+  const storageSync = createStorageSyncController({
+    storageKey: STORAGE_KEY,
+    themeStorageKey: THEME_STORAGE_KEY,
+    normalizeSettings,
+    migrateSettingsRecord,
+    getTheme,
+    onExternalSettings: (nextSettings) => {
+      settings = nextSettings;
+    },
+    onExternalTheme: (nextThemeId) => {
+      themeId = nextThemeId;
+    },
+  });
 
   function render() {
     document.body.classList.toggle("is-active", settings.enabled);
@@ -116,10 +100,14 @@
       const valEl = valueEls.get(def.key);
       const v = settings[def.key];
       if (input) {
-        if (document.activeElement !== input) input.value = String(v);
-        updateSliderFill(input, def, Number(input.value));
+        const isFocused = document.activeElement === input;
+        if (!isFocused) input.value = String(v);
+        const displayedVal = isFocused ? Number(input.value) : v;
+        updateSliderFill(input, def, displayedVal);
+        if (valEl) valEl.textContent = def.format(displayedVal);
+      } else if (valEl) {
+        valEl.textContent = def.format(v);
       }
-      if (valEl) valEl.textContent = def.format(v);
     }
   }
 
@@ -128,19 +116,10 @@
     settings = normalizeSettings({ ...settings, ...partial });
     render();
     if (immediatePersist) {
-      clearPersistTimer();
-      safeStorageSet({ [STORAGE_KEY]: settings });
-      return;
+      storageSync.persistNow(settings);
+    } else {
+      storageSync.schedulePersist(settings);
     }
-    hasPendingPersist = true;
-    if (persistTimer) {
-      window.clearTimeout(persistTimer);
-    }
-    persistTimer = window.setTimeout(() => {
-      persistTimer = null;
-      hasPendingPersist = false;
-      safeStorageSet({ [STORAGE_KEY]: settings });
-    }, 80);
   }
 
   toggleBtn.addEventListener("click", () => {
@@ -163,54 +142,27 @@
     render();
   });
 
-  window.addEventListener("pagehide", flushPersist);
+  window.addEventListener("pagehide", () => {
+    storageSync.flush(settings);
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
-      flushPersist();
+      storageSync.flush(settings);
     }
   });
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== "local") return;
-    let shouldRender = false;
-    if (changes[STORAGE_KEY]) {
-      const nextSettings = normalizeSettings(changes[STORAGE_KEY].newValue);
-      const nextJson = JSON.stringify(nextSettings);
-      if (nextJson === lastSentSettingsJson) {
-        lastSentSettingsJson = null;
-      } else if (!hasPendingPersist) {
-        settings = nextSettings;
-        shouldRender = true;
-      }
-    }
-    if (changes[THEME_STORAGE_KEY]) {
-      themeId = getTheme(changes[THEME_STORAGE_KEY].newValue).id;
-      shouldRender = true;
-    }
-    if (shouldRender) {
+    if (storageSync.handleStorageChanged(changes, areaName)) {
       render();
     }
   });
 
-  Promise.all([
-    new Promise((resolve) => {
-      try {
-        chrome.storage.local.get(STORAGE_KEY, (data) => {
-          if (chrome.runtime?.lastError) {
-            resolve({ ...DEFAULT_SETTINGS });
-            return;
-          }
-          resolve(normalizeSettings(data?.[STORAGE_KEY]));
-        });
-      } catch {
-        resolve({ ...DEFAULT_SETTINGS });
-      }
-    }),
-    loadThemeId(),
-  ]).then(([loadedSettings, loadedThemeId]) => {
-    settings = loadedSettings;
-    themeId = loadedThemeId;
-    isLoaded = true;
-    render();
-  });
+  Promise.all([storageSync.loadSettings(DEFAULT_SETTINGS), loadThemeId()]).then(
+    ([loadedSettings, loadedThemeId]) => {
+      settings = loadedSettings;
+      themeId = loadedThemeId;
+      isLoaded = true;
+      render();
+    }
+  );
 })();

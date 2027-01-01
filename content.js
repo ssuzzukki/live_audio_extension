@@ -2,8 +2,14 @@
   if (window.__liveAudioContentInitialized) return;
   window.__liveAudioContentInitialized = true;
 
-  const { DEFAULT_SETTINGS, STORAGE_KEY, SLIDERS, normalizeSettings, updateSliderFill } =
-    window.LiveAudioSettings;
+  const {
+    DEFAULT_SETTINGS,
+    STORAGE_KEY,
+    SLIDERS,
+    normalizeSettings,
+    migrateSettingsRecord,
+    updateSliderFill,
+  } = window.LiveAudioSettings;
   const { VideoLiveProcessor } = window.LiveAudioEngine;
   const {
     THEME_STORAGE_KEY,
@@ -14,84 +20,44 @@
     loadThemeId,
     saveThemeId,
   } = window.LiveAudioThemes;
+  const { createStorageSyncController, populateThemeSelect } = window.LiveAudioStorageSync;
 
+  const SVG_NS = "http://www.w3.org/2000/svg";
   const processors = new WeakMap();
   const boundVideos = new WeakSet();
   let currentSettings = { ...DEFAULT_SETTINGS };
   let currentThemeId = DEFAULT_THEME_ID;
   let activeVideo = null;
   let popoverOpen = false;
+  let observer = null;
   let observerTimer = null;
-  let persistTimer = null;
-  let hasPendingPersist = false;
-  let lastSentSettingsJson = null;
 
-  function safeStorageSet(payload) {
-    if (Object.prototype.hasOwnProperty.call(payload, STORAGE_KEY)) {
-      lastSentSettingsJson = JSON.stringify(payload[STORAGE_KEY]);
-    }
-    try {
-      chrome.storage.local.set(payload, () => {
-        if (chrome.runtime?.lastError) {
-          console.warn("[Like-a-Live] Storage save failed:", chrome.runtime.lastError.message);
-        }
-      });
-    } catch {
-      // Ignore context-invalidated errors after extension reload.
-    }
-  }
-
-  function loadSettings() {
-    return new Promise((resolve) => {
-      try {
-        chrome.storage.local.get(STORAGE_KEY, (data) => {
-          if (chrome.runtime?.lastError) {
-            resolve({ ...DEFAULT_SETTINGS });
-            return;
-          }
-          resolve(normalizeSettings(data?.[STORAGE_KEY]));
-        });
-      } catch {
-        resolve({ ...DEFAULT_SETTINGS });
-      }
-    });
-  }
-
-  function clearPersistTimer() {
-    if (persistTimer) {
-      window.clearTimeout(persistTimer);
-      persistTimer = null;
-    }
-    hasPendingPersist = false;
-  }
-
-  function flushPersist() {
-    if (!hasPendingPersist) return;
-    clearPersistTimer();
-    safeStorageSet({ [STORAGE_KEY]: currentSettings });
-  }
-
-  function persistSettingsSoon() {
-    hasPendingPersist = true;
-    if (persistTimer) {
-      window.clearTimeout(persistTimer);
-    }
-    persistTimer = window.setTimeout(() => {
-      persistTimer = null;
-      hasPendingPersist = false;
-      safeStorageSet({ [STORAGE_KEY]: currentSettings });
-    }, 80);
-  }
+  const storageSync = createStorageSyncController({
+    storageKey: STORAGE_KEY,
+    themeStorageKey: THEME_STORAGE_KEY,
+    normalizeSettings,
+    migrateSettingsRecord,
+    getTheme,
+    onExternalSettings: (nextSettings) => {
+      currentSettings = nextSettings;
+      applyToActiveVideo(false);
+    },
+    onExternalTheme: (nextThemeId) => {
+      currentThemeId = nextThemeId;
+    },
+    onStorageError: (message) => {
+      showStatusNotice(`設定の保存に失敗しました: ${message}`);
+    },
+  });
 
   function saveSettings(partial, immediatePersist = false, fromUserGesture = false) {
     currentSettings = normalizeSettings({ ...currentSettings, ...partial });
     applyToActiveVideo(fromUserGesture);
     syncUI();
     if (immediatePersist) {
-      clearPersistTimer();
-      safeStorageSet({ [STORAGE_KEY]: currentSettings });
+      storageSync.persistNow(currentSettings);
     } else {
-      persistSettingsSoon();
+      storageSync.schedulePersist(currentSettings);
     }
   }
 
@@ -119,6 +85,20 @@
     return processor;
   }
 
+  function disposeProcessorFor(video) {
+    if (!video) return;
+    const oldProcessor = processors.get(video);
+    if (oldProcessor) {
+      oldProcessor.dispose();
+      processors.delete(video);
+    }
+  }
+
+  function isWatchLikePage() {
+    const path = window.location.pathname;
+    return path === "/watch" || path.startsWith("/live/") || Boolean(findPlayer());
+  }
+
   function findPlayer() {
     return document.querySelector("#movie_player");
   }
@@ -137,6 +117,9 @@
     const video = findPlayerVideo();
     if (!video) return;
 
+    if (activeVideo && activeVideo !== video) {
+      disposeProcessorFor(activeVideo);
+    }
     activeVideo = video;
     bindVideoListeners(video);
     const existing = processors.get(video);
@@ -176,6 +159,25 @@
     saveSettings({ enabled: !currentSettings.enabled }, true, true);
   }
 
+  function createChevronIcon() {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("width", "12");
+    svg.setAttribute("height", "12");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("aria-hidden", "true");
+
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", "M4 9.5L8 5.5L12 9.5");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "1.8");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+
+    svg.appendChild(path);
+    return svg;
+  }
+
   function createControlUI() {
     const wrap = document.createElement("div");
     wrap.className = "yt-live-control-wrap";
@@ -185,10 +187,17 @@
     toggleBtn.className = "yt-live-toggle-btn";
     toggleBtn.title = "ライブ会場音響 ON / OFF (Alt+L)";
     toggleBtn.setAttribute("aria-pressed", "false");
-    toggleBtn.innerHTML = `
-      <span class="yt-live-dot" aria-hidden="true"></span>
-      <span class="yt-live-label">LIVE</span>
-    `;
+
+    const dot = document.createElement("span");
+    dot.className = "yt-live-dot";
+    dot.setAttribute("aria-hidden", "true");
+
+    const label = document.createElement("span");
+    label.className = "yt-live-label";
+    label.textContent = "LIVE";
+
+    toggleBtn.appendChild(dot);
+    toggleBtn.appendChild(label);
 
     toggleBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -201,11 +210,7 @@
     panelBtn.title = "ライブ音響を調整";
     panelBtn.setAttribute("aria-label", "ライブ音響を調整");
     panelBtn.setAttribute("aria-expanded", "false");
-    panelBtn.innerHTML = `
-      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
-        <path d="M4 9.5L8 5.5L12 9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-    `;
+    panelBtn.appendChild(createChevronIcon());
 
     panelBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -229,13 +234,26 @@
 
     const header = document.createElement("div");
     header.className = "yt-live-popover-header";
-    header.innerHTML = `
-      <div class="yt-live-popover-title">
-        <span class="yt-live-dot" aria-hidden="true"></span>
-        <span>ライブ会場</span>
-      </div>
-      <span class="yt-live-status-pill">OFF</span>
-    `;
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "yt-live-popover-title";
+
+    const titleDot = document.createElement("span");
+    titleDot.className = "yt-live-dot";
+    titleDot.setAttribute("aria-hidden", "true");
+
+    const titleText = document.createElement("span");
+    titleText.textContent = "ライブ会場";
+
+    titleWrap.appendChild(titleDot);
+    titleWrap.appendChild(titleText);
+
+    const statusPill = document.createElement("span");
+    statusPill.className = "yt-live-status-pill";
+    statusPill.textContent = "OFF";
+
+    header.appendChild(titleWrap);
+    header.appendChild(statusPill);
     popover.appendChild(header);
 
     const notice = document.createElement("p");
@@ -295,13 +313,7 @@
     themeSelect.className = "yt-live-theme-select";
     themeSelect.title = "カラーテーマ切替";
     themeSelect.setAttribute("aria-label", "カラーテーマ");
-    for (const theme of THEMES) {
-      const opt = document.createElement("option");
-      opt.value = theme.id;
-      opt.textContent = theme.label;
-      themeSelect.appendChild(opt);
-    }
-    themeSelect.value = currentThemeId;
+    populateThemeSelect(themeSelect, THEMES, currentThemeId);
     themeSelect.addEventListener("change", () => {
       currentThemeId = saveThemeId(themeSelect.value);
       syncUI();
@@ -380,12 +392,16 @@
         const valueEl = popover.querySelector(`.yt-live-slider-value[data-key="${def.key}"]`);
         const val = currentSettings[def.key];
         if (input) {
-          if (document.activeElement !== input && Number(input.value) !== val) {
+          const isFocused = document.activeElement === input;
+          if (!isFocused && Number(input.value) !== val) {
             input.value = String(val);
           }
-          updateSliderFill(input, def, Number(input.value));
-        }
-        if (valueEl) {
+          const displayedVal = isFocused ? Number(input.value) : val;
+          updateSliderFill(input, def, displayedVal);
+          if (valueEl) {
+            valueEl.textContent = def.format(displayedVal);
+          }
+        } else if (valueEl) {
           valueEl.textContent = def.format(val);
         }
       }
@@ -413,7 +429,6 @@
     }
 
     if (video && video !== activeVideo) {
-      activeVideo = video;
       applyToActiveVideo(false);
     }
 
@@ -426,6 +441,20 @@
       observerTimer = null;
       ensureInjected();
     }, 200);
+  }
+
+  function updateObserverForRoute() {
+    if (!observer) return;
+    if (isWatchLikePage()) {
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+      scheduleEnsureInjected();
+    } else {
+      observer.disconnect();
+      if (observerTimer) {
+        window.clearTimeout(observerTimer);
+        observerTimer = null;
+      }
+    }
   }
 
   function isEditableTarget(target) {
@@ -468,52 +497,36 @@
 
     window.addEventListener("yt-navigate-finish", () => {
       setPopoverOpen(false);
-      scheduleEnsureInjected();
+      updateObserverForRoute();
     });
 
-    window.addEventListener("pagehide", flushPersist);
+    window.addEventListener("pagehide", () => {
+      storageSync.flush(currentSettings);
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
-        flushPersist();
+        storageSync.flush(currentSettings);
       }
     });
 
     chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName !== "local") return;
-      let shouldSync = false;
-      if (changes[STORAGE_KEY]) {
-        const nextSettings = normalizeSettings(changes[STORAGE_KEY].newValue);
-        const nextJson = JSON.stringify(nextSettings);
-        if (nextJson === lastSentSettingsJson) {
-          lastSentSettingsJson = null;
-        } else if (!hasPendingPersist) {
-          currentSettings = nextSettings;
-          applyToActiveVideo(false);
-          shouldSync = true;
-        }
-      }
-      if (changes[THEME_STORAGE_KEY]) {
-        currentThemeId = getTheme(changes[THEME_STORAGE_KEY].newValue).id;
-        shouldSync = true;
-      }
-      if (shouldSync) {
+      if (storageSync.handleStorageChanged(changes, areaName)) {
         syncUI();
       }
     });
 
-    const observer = new MutationObserver(() => {
+    observer = new MutationObserver(() => {
       scheduleEnsureInjected();
     });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
   }
 
   async function init() {
     [currentSettings, currentThemeId] = await Promise.all([
-      loadSettings(),
+      storageSync.loadSettings(DEFAULT_SETTINGS),
       loadThemeId(),
     ]);
     bindGlobalListeners();
-    ensureInjected();
+    updateObserverForRoute();
   }
 
   init();

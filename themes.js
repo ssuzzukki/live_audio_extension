@@ -1,5 +1,6 @@
 (() => {
-  if (window.LiveAudioThemes) return;
+  const globalObj = typeof window !== "undefined" ? window : globalThis;
+  if (globalObj.LiveAudioThemes && typeof module === "undefined") return;
 
   const THEME_STORAGE_KEY = "liveAudioTheme";
 
@@ -30,6 +31,20 @@
   ]);
 
   const DEFAULT_THEME_ID = THEMES[0].id;
+  const SAFE_GRADIENT_PATTERN = /^linear-gradient\([\d\s,#a-fA-F%deg.()+-]+\)$/;
+
+  function isContextInvalidatedError(err) {
+    const msg = String(err?.message || err || "");
+    return msg.includes("Extension context invalidated");
+  }
+
+  function isSafeCssGradient(value) {
+    if (typeof value !== "string") return false;
+    const trimmed = value.trim();
+    if (!SAFE_GRADIENT_PATTERN.test(trimmed)) return false;
+    const lower = trimmed.toLowerCase();
+    return !lower.includes("url(") && !lower.includes("expression(");
+  }
 
   function parseHex(hex) {
     const clean = String(hex || "").trim().replace(/^#/, "");
@@ -97,7 +112,7 @@
     element.style.setProperty("--live-primary-text", primaryText);
     element.style.setProperty("--live-accent", accent);
     element.style.setProperty("--live-accent-rgb", toRgbString(accent));
-    if (theme.accentGradient) {
+    if (theme.accentGradient && isSafeCssGradient(theme.accentGradient)) {
       element.style.setProperty("--live-accent-gradient", theme.accentGradient);
     } else {
       element.style.removeProperty("--live-accent-gradient");
@@ -109,12 +124,16 @@
       try {
         chrome.storage.local.get(THEME_STORAGE_KEY, (data) => {
           if (chrome.runtime?.lastError) {
+            console.warn("[Like-a-Live] Theme load failed:", chrome.runtime.lastError.message);
             resolve(DEFAULT_THEME_ID);
             return;
           }
           resolve(getTheme(data?.[THEME_STORAGE_KEY]).id);
         });
-      } catch {
+      } catch (err) {
+        if (!isContextInvalidatedError(err)) {
+          console.warn("[Like-a-Live] Theme load threw:", err);
+        }
         resolve(DEFAULT_THEME_ID);
       }
     });
@@ -128,19 +147,33 @@
           console.warn("[Like-a-Live] Theme save failed:", chrome.runtime.lastError.message);
         }
       });
-    } catch {
-      // Ignore context-invalidated errors after extension reload.
+    } catch (err) {
+      if (!isContextInvalidatedError(err)) {
+        console.warn("[Like-a-Live] Theme save threw:", err);
+      }
     }
     return validId;
   }
 
-  window.LiveAudioThemes = {
+  const api = {
     THEME_STORAGE_KEY,
     THEMES,
     DEFAULT_THEME_ID,
+    isSafeCssGradient,
+    parseHex,
+    mixHex,
+    relativeLuminance,
+    pickReadableTextColor,
     getTheme,
     applyTheme,
     loadThemeId,
     saveThemeId,
   };
+
+  if (typeof window !== "undefined") {
+    window.LiveAudioThemes = api;
+  }
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  }
 })();
