@@ -3,7 +3,7 @@
 YouTube の再生画面に **`LIVE` ON/OFF ボタン** を追加し、動画の音声をリアルタイムで「ライブ会場（体育館）」風の音響に変換する Chrome 拡張機能（Manifest V3）です。  
 Windows / macOS / Linux の Chrome・Edge・Brave などの Chromium 系ブラウザでそのまま動作します。
 
-> バージョン: `v1.0.0`
+> バージョン: `v1.1.0`
 
 ## 特徴
 
